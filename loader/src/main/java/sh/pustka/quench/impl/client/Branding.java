@@ -10,7 +10,7 @@ public final class Branding {
     private Branding() {
     }
 
-    /** Wraps the version in the window title: "Minecraft* 26.1.2 (Quench 0.1.0)". */
+    /** Wraps the version in the window title: "Minecraft* 26.3 (Quench 0.1.0)". */
     public static String windowTitleVersion(String version) {
         return version + " (" + NAME + ")";
     }

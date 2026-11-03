@@ -12,8 +12,15 @@ import org.gradle.api.artifacts.ConfigurationContainer;
 import org.gradle.api.artifacts.Dependency;
 import org.gradle.api.artifacts.DependencyScopeConfiguration;
 import org.gradle.api.artifacts.ExternalModuleDependency;
+import org.gradle.api.artifacts.ResolvableConfiguration;
 import org.gradle.api.artifacts.dsl.DependencyFactory;
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository;
+import org.gradle.api.attributes.Bundling;
+import org.gradle.api.attributes.Category;
+import org.gradle.api.attributes.LibraryElements;
+import org.gradle.api.attributes.Usage;
+import org.gradle.api.attributes.java.TargetJvmEnvironment;
+import org.gradle.api.model.ObjectFactory;
 import org.gradle.api.plugins.JavaLibraryPlugin;
 import org.gradle.api.plugins.JavaPlugin;
 import org.gradle.api.plugins.JavaPluginExtension;
@@ -26,6 +33,7 @@ import sh.pustka.tongs.minecraft.MinecraftProvider;
 import sh.pustka.tongs.minecraft.VersionMeta;
 import sh.pustka.tongs.task.DownloadAssetsTask;
 import sh.pustka.tongs.task.RunClientTask;
+import sh.pustka.tongs.task.RunServerTask;
 
 /**
  * Tongs: sets up a Minecraft version for a Quench mod project and runs the game.
@@ -36,6 +44,7 @@ import sh.pustka.tongs.task.RunClientTask;
 public final class TongsPlugin implements Plugin<Project> {
     public static final String GROUP = "tongs";
     public static final String QUENCH_CLIENT_MAIN = "sh.pustka.quench.launch.QuenchClient";
+    public static final String QUENCH_SERVER_MAIN = "sh.pustka.quench.launch.QuenchServer";
 
     @Override
     public void apply(Project project) {
@@ -43,6 +52,7 @@ public final class TongsPlugin implements Plugin<Project> {
 
         TongsExtension tongs = project.getExtensions().create("tongs", TongsExtension.class);
         tongs.getRunDirectory().convention(project.getLayout().getProjectDirectory().dir("run"));
+        tongs.getServerRunDirectory().convention(tongs.getRunDirectory().dir("server"));
         tongs.getUsername().convention("Dev");
 
         StartParameter start = project.getGradle().getStartParameter();
@@ -69,8 +79,12 @@ public final class TongsPlugin implements Plugin<Project> {
             c.setDescription("Minecraft's native libraries, needed only to run the game.");
             c.getDependencies().addAllLater(version.map(v -> dependencies(factory, minecraft.libraries(v).natives())));
         });
+        NamedDomainObjectProvider<DependencyScopeConfiguration> server = configurations.dependencyScope("minecraftServer", c -> {
+            c.setDescription("The unpacked dedicated server jar and its libraries, needed only by runServer.");
+            c.getDependencies().addAllLater(version.map(v -> dependencies(factory, minecraft.server(v).runtime())));
+        });
         NamedDomainObjectProvider<DependencyScopeConfiguration> quench = configurations.dependencyScope("quench", c ->
-                c.setDescription("The Quench loader. When set, runClient starts the game through it instead of vanilla's main class."));
+                c.setDescription("The Quench loader. When set, the run tasks start the game through it instead of vanilla's main class."));
         // Extend the classpaths rather than compileOnly/runtimeOnly so Minecraft never ends
         // up in a published mod's dependency metadata
         for (String name : List.of(JavaPlugin.COMPILE_CLASSPATH_CONFIGURATION_NAME, JavaPlugin.TEST_COMPILE_CLASSPATH_CONFIGURATION_NAME)) {
@@ -79,6 +93,22 @@ public final class TongsPlugin implements Plugin<Project> {
         for (String name : List.of(JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME, JavaPlugin.TEST_RUNTIME_CLASSPATH_CONFIGURATION_NAME)) {
             configurations.named(name, c -> c.extendsFrom(game.get(), natives.get(), quench.get()));
         }
+        // The dedicated server runs from its own jar, so it gets a classpath without the client
+        ObjectFactory objects = project.getObjects();
+        NamedDomainObjectProvider<ResolvableConfiguration> serverRuntime = configurations.resolvable("serverRuntimeClasspath", c -> {
+            c.setDescription("Runtime classpath for runServer: this project's dependencies, Quench, and the dedicated server.");
+            c.extendsFrom(server.get(), quench.get(),
+                    configurations.getByName(JavaPlugin.IMPLEMENTATION_CONFIGURATION_NAME),
+                    configurations.getByName(JavaPlugin.RUNTIME_ONLY_CONFIGURATION_NAME));
+            c.attributes(attributes -> {
+                attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.class, Usage.JAVA_RUNTIME));
+                attributes.attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.class, Category.LIBRARY));
+                attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.class, LibraryElements.JAR));
+                attributes.attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.class, Bundling.EXTERNAL));
+                attributes.attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                        objects.named(TargetJvmEnvironment.class, TargetJvmEnvironment.STANDARD_JVM));
+            });
+        });
 
         JavaPluginExtension java = project.getExtensions().getByType(JavaPluginExtension.class);
         java.getToolchain().getLanguageVersion().convention(meta.map(m -> JavaLanguageVersion.of(m.javaMajorVersion())));
@@ -105,14 +135,29 @@ public final class TongsPlugin implements Plugin<Project> {
             task.getLauncherVersion().set(pluginVersion());
             task.setWorkingDir(tongs.getRunDirectory());
         });
+
+        project.getTasks().register("runServer", RunServerTask.class, task -> {
+            task.setGroup(GROUP);
+            task.setDescription("Runs the dedicated Minecraft server with this project on the classpath, through Quench if it's a dependency.");
+            task.classpath(main.getOutput(), serverRuntime);
+            task.getMainClass().convention(version.map(v ->
+                    quench.get().getDependencies().isEmpty() ? minecraft.server(v).mainClass() : QUENCH_SERVER_MAIN));
+            // The server ships no launch arguments, so borrow the two JVM flags the client's version
+            // JSON passes; without them Java 25 warns about JNA's native access and Netty's Unsafe use
+            task.jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow");
+            task.args("nogui");
+            task.setWorkingDir(tongs.getServerRunDirectory());
+            // Lets the server console take commands such as "stop"
+            task.setStandardInput(System.in);
+        });
     }
 
     private static List<Dependency> dependencies(DependencyFactory factory, List<String> notations) {
         List<Dependency> dependencies = new ArrayList<>();
         for (String notation : notations) {
             ExternalModuleDependency dependency = factory.create(notation);
-            // The version JSON already lists every library, so pulling in POM dependencies
-            // from another repository would only add jars the game doesn't ship with
+            // The version JSON and server bundle already list every library, so pulling in POM
+            // dependencies from another repository would only add jars the game doesn't ship with
             dependency.setTransitive(false);
             dependencies.add(dependency);
         }

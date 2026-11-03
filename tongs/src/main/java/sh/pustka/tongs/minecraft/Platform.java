@@ -23,6 +23,13 @@ public final class Platform {
         return CURRENT;
     }
 
+    /** A fixed platform, for tests. */
+    static Platform of(String os, String arch, String version) {
+        Platform platform = new Platform(os, arch);
+        platform.version = version;
+        return platform;
+    }
+
     /** "windows", "osx" or "linux". */
     public String os() {
         return os;

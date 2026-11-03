@@ -196,11 +196,16 @@ public final class Downloader {
     }
 
     public static String sha1(Path file) throws IOException {
+        return hash(file, "SHA-1");
+    }
+
+    /** Hex digest of a file, for an algorithm every JVM ships (SHA-1, SHA-256). */
+    public static String hash(Path file, String algorithm) throws IOException {
         MessageDigest digest;
         try {
-            digest = MessageDigest.getInstance("SHA-1");
+            digest = MessageDigest.getInstance(algorithm);
         } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("Every JVM ships SHA-1", e);
+            throw new IllegalStateException("Every JVM ships " + algorithm, e);
         }
         byte[] buffer = new byte[64 * 1024];
         try (InputStream in = Files.newInputStream(file)) {

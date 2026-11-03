@@ -11,17 +11,22 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.List;
 
-/** The vanilla client changes Quench makes on its own, before any mod loads. */
-final class ClientPatches {
+/** The vanilla changes Quench makes on its own, before any mod loads. */
+final class GamePatches {
     private static final ClassDesc BRANDING = ClassDesc.of("sh.pustka.quench.impl.client.Branding");
     private static final String GUI = "net/minecraft/client/gui/GuiGraphicsExtractor";
     private static final String TEXT = "(Lnet/minecraft/client/gui/Font;Ljava/lang/String;III)V";
 
-    private ClientPatches() {
+    private GamePatches() {
     }
 
-    static List<ClassPatch> all() {
-        return List.of(brand(), windowTitle(), titleScreen());
+    /** The client also runs an integrated server for singleplayer, so it gets the server's patches too. */
+    static List<ClassPatch> client() {
+        return List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen());
+    }
+
+    static List<ClassPatch> server() {
+        return List.of(serverBrand());
     }
 
     /**
@@ -29,9 +34,18 @@ final class ClientPatches {
      * the F3 screen and crash reports read it, and vanilla's modded check marks the game as
      * modded (the "*" in the window title, "(Modded)" on the title screen).
      */
-    private static ClassPatch brand() {
-        return new ClassPatch("net.minecraft.client.ClientBrandRetriever", "report the client brand as quench",
-                applied -> inMethod("getClientModName", "()Ljava/lang/String;", (code, element) -> {
+    private static ClassPatch clientBrand() {
+        return brand("net.minecraft.client.ClientBrandRetriever", "getClientModName", "client");
+    }
+
+    /** Reports the server brand as "quench", which clients see in F3 and crash reports name. */
+    private static ClassPatch serverBrand() {
+        return brand("net.minecraft.server.MinecraftServer", "getServerModName", "server");
+    }
+
+    private static ClassPatch brand(String className, String method, String side) {
+        return new ClassPatch(className, "report the " + side + " brand as quench",
+                applied -> inMethod(method, "()Ljava/lang/String;", (code, element) -> {
                     if (element instanceof ConstantInstruction constant && "vanilla".equals(constant.constantValue())) {
                         code.ldc("quench");
                         applied.run();
@@ -41,7 +55,7 @@ final class ClientPatches {
                 }));
     }
 
-    /** "Minecraft* 26.1.2" becomes "Minecraft* 26.1.2 (Quench 0.1.0)" by wrapping the version name. */
+    /** "Minecraft* 26.3" becomes "Minecraft* 26.3 (Quench 0.1.0)" by wrapping the version name. */
     private static ClassPatch windowTitle() {
         return new ClassPatch("net.minecraft.client.Minecraft", "show Quench in the window title",
                 applied -> inMethod("createTitle", "()Ljava/lang/String;", (code, element) -> {
@@ -54,7 +68,7 @@ final class ClientPatches {
     }
 
     /**
-     * Redirects the call that draws "Minecraft 26.1.2" in the bottom-left corner to a hook
+     * Redirects the call that draws "Minecraft 26.3" in the bottom-left corner to a hook
      * that draws it plus a Quench line above, in the same fading color.
      */
     private static ClassPatch titleScreen() {

@@ -1,0 +1,1 @@
+Listed once by GameClassLoader.getResources, even though the parent sees the same jar.

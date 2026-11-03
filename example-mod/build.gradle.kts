@@ -3,7 +3,7 @@ plugins {
 }
 
 tongs {
-    minecraftVersion = "26.1.2"
+    minecraftVersion = "26.3"
 }
 
 dependencies {

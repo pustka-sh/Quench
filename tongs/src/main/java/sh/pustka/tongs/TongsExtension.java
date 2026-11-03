@@ -12,6 +12,9 @@ public abstract class TongsExtension {
     /** Game directory for run tasks: saves, options and logs. Defaults to {@code run/} in the project. */
     public abstract DirectoryProperty getRunDirectory();
 
+    /** Server directory for {@code runServer}: world, server.properties and eula.txt. Defaults to {@code server/} inside the run directory. */
+    public abstract DirectoryProperty getServerRunDirectory();
+
     /** Offline player name for {@code runClient}. Defaults to "Dev". */
     public abstract Property<String> getUsername();
 }

@@ -1,7 +1,9 @@
 package sh.pustka.tongs.minecraft;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -12,6 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -23,26 +27,31 @@ import sh.pustka.tongs.download.Download;
 import sh.pustka.tongs.download.Downloader;
 
 /**
- * Downloads a Minecraft version from Mojang into the shared Tongs cache. The client jar and
- * libraries go into a local Maven repository so Gradle and IDEs see them as ordinary modules.
+ * Downloads a Minecraft version from Mojang into the shared Tongs cache. The client and server
+ * jars and their libraries go into a local Maven repository so Gradle and IDEs see them as
+ * ordinary modules.
  *
  * <p>Nothing here is ever redistributed: every file comes straight from Mojang onto the
  * developer's machine.
  */
 public final class MinecraftProvider {
     private static final URI VERSION_MANIFEST = URI.create("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
-    public static final String CLIENT_GROUP = "net.minecraft";
+    public static final String MINECRAFT_GROUP = "net.minecraft";
     public static final String CLIENT_MODULE = "minecraft-client";
+    public static final String SERVER_MODULE = "minecraft-server";
 
     private final Path root;
+    private final Logger logger;
     private final boolean offline;
     private final boolean refresh;
     private final Downloader downloader;
     private final Map<String, VersionMeta> metas = new HashMap<>();
     private final Map<String, GameLibraries> libraries = new HashMap<>();
+    private final Map<String, ServerFiles> servers = new HashMap<>();
 
     public MinecraftProvider(Path root, Logger logger, boolean offline, boolean refresh) {
         this.root = root;
+        this.logger = logger;
         this.offline = offline;
         this.refresh = refresh;
         this.downloader = new Downloader(logger);
@@ -105,6 +114,124 @@ public final class MinecraftProvider {
         return result;
     }
 
+    /**
+     * Downloads the dedicated server and unpacks it into the local repository. Mojang ships
+     * the server as a bundler jar holding the real server jar and its libraries, each listed
+     * with a SHA-256.
+     */
+    public synchronized ServerFiles server(String id) {
+        ServerFiles result = servers.get(id);
+        if (result == null) {
+            try {
+                result = installServer(meta(id));
+            } catch (IOException e) {
+                throw new GradleException("Could not set up the Minecraft " + id + " server", e);
+            }
+            servers.put(id, result);
+        }
+        return result;
+    }
+
+    private ServerFiles installServer(VersionMeta meta) throws IOException {
+        VersionMeta.Artifact server = meta.download("server");
+        Download bundle = new Download(server.url(), root.resolve("versions").resolve(meta.id()).resolve("server-bundle.jar"),
+                server.sha1(), server.size());
+        if (!offline) {
+            if (!Downloader.isPresent(bundle)) {
+                logger.lifecycle("Tongs: downloading the Minecraft {} server", meta.id());
+                downloader.fetch(bundle);
+            }
+        } else if (!Downloader.isPresent(bundle)) {
+            throw new GradleException("The Minecraft " + meta.id() + " server isn't downloaded yet, and Gradle is running offline.");
+        }
+
+        Path repo = repository();
+        List<String> runtime = new ArrayList<>();
+        Map<String, MavenCoordinate> modules = new LinkedHashMap<>();
+        String mainClass;
+        try (ZipFile zip = new ZipFile(bundle.target().toFile())) {
+            mainClass = readEntry(zip, "META-INF/main-class").strip();
+
+            MavenCoordinate serverJar = new MavenCoordinate(MINECRAFT_GROUP, SERVER_MODULE, meta.id(), null);
+            BundledFile version = bundledFiles(zip, "META-INF/versions.list").stream()
+                    .filter(file -> file.id().equals(meta.id()))
+                    .findFirst()
+                    .orElseThrow(() -> new GradleException("The server bundle for " + meta.id() + " doesn't contain that version"));
+            // Checked every time: Mojang occasionally republishes a version under the same id
+            extract(zip, "META-INF/versions/" + version.path(), repo.resolve(serverJar.path("jar")), version.sha256(), true);
+            runtime.add(serverJar.notation());
+            modules.put(serverJar.pomPath(), serverJar);
+
+            for (BundledFile library : bundledFiles(zip, "META-INF/libraries.list")) {
+                MavenCoordinate coordinate = MavenCoordinate.parse(library.id());
+                extract(zip, "META-INF/libraries/" + library.path(), repo.resolve(coordinate.path("jar")), library.sha256(), false);
+                runtime.add(coordinate.notation());
+                modules.putIfAbsent(coordinate.pomPath(), coordinate);
+            }
+        }
+        for (MavenCoordinate module : modules.values()) {
+            writePom(repo.resolve(module.pomPath()), module);
+        }
+        return new ServerFiles(mainClass, runtime);
+    }
+
+    /**
+     * Copies a bundled jar into the repository unless it's already there. Libraries the client
+     * download already verified are trusted; the server jar itself is re-hashed when asked.
+     */
+    private static void extract(ZipFile zip, String entryName, Path target, String sha256, boolean verifyExisting) throws IOException {
+        if (Files.isRegularFile(target) && (!verifyExisting || Downloader.hash(target, "SHA-256").equalsIgnoreCase(sha256))) {
+            return;
+        }
+        ZipEntry entry = zip.getEntry(entryName);
+        if (entry == null) {
+            throw new GradleException("The server bundle is missing " + entryName);
+        }
+        Files.createDirectories(target.getParent());
+        Path temp = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".part");
+        try {
+            try (InputStream in = zip.getInputStream(entry)) {
+                Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+            }
+            String actual = Downloader.hash(temp, "SHA-256");
+            if (!actual.equalsIgnoreCase(sha256)) {
+                throw new GradleException("SHA-256 mismatch for " + entryName + " in the server bundle: expected " + sha256 + ", got " + actual);
+            }
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    /** Reads a bundler list: one "sha256 TAB id TAB path" line per file. */
+    private static List<BundledFile> bundledFiles(ZipFile zip, String entryName) throws IOException {
+        List<BundledFile> files = new ArrayList<>();
+        for (String line : readEntry(zip, entryName).split("\\R")) {
+            if (line.isBlank()) {
+                continue;
+            }
+            String[] parts = line.split("\t");
+            if (parts.length != 3) {
+                throw new GradleException("Unexpected line in " + entryName + " of the server bundle: " + line);
+            }
+            files.add(new BundledFile(parts[0], parts[1], parts[2]));
+        }
+        return files;
+    }
+
+    private static String readEntry(ZipFile zip, String entryName) throws IOException {
+        ZipEntry entry = zip.getEntry(entryName);
+        if (entry == null) {
+            throw new GradleException("The server bundle is missing " + entryName + "; Mojang may have changed its format");
+        }
+        try (InputStream in = zip.getInputStream(entry)) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private record BundledFile(String sha256, String id, String path) {
+    }
+
     private GameLibraries install(VersionMeta meta) throws IOException {
         Platform platform = Platform.current();
         Path repo = repository();
@@ -113,7 +240,7 @@ public final class MinecraftProvider {
         List<String> compile = new ArrayList<>();
         List<String> natives = new ArrayList<>();
 
-        MavenCoordinate client = new MavenCoordinate(CLIENT_GROUP, CLIENT_MODULE, meta.id(), null);
+        MavenCoordinate client = new MavenCoordinate(MINECRAFT_GROUP, CLIENT_MODULE, meta.id(), null);
         VersionMeta.Artifact clientJar = meta.download("client");
         downloads.add(new Download(clientJar.url(), repo.resolve(client.path("jar")), clientJar.sha1(), clientJar.size()));
         modules.put(client.pomPath(), client);
@@ -215,5 +342,14 @@ public final class MinecraftProvider {
      * @param natives jars holding native code, only needed at runtime
      */
     public record GameLibraries(List<String> compile, List<String> natives) {
+    }
+
+    /**
+     * The unpacked dedicated server.
+     *
+     * @param mainClass the server's main class, as the bundler names it
+     * @param runtime   Gradle notations for the server jar and every library it runs with
+     */
+    public record ServerFiles(String mainClass, List<String> runtime) {
     }
 }
