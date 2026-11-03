@@ -1,0 +1,14 @@
+pluginManagement {
+    // Tongs is built from source here, so example-mod always runs against the current plugin
+    includeBuild("tongs")
+}
+
+plugins {
+    // Downloads a matching JDK only when none is installed locally
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
+
+rootProject.name = "quench"
+
+include("loader")
+include("example-mod")

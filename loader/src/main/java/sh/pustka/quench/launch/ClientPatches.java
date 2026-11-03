@@ -1,0 +1,87 @@
+package sh.pustka.quench.launch;
+
+import static java.lang.constant.ConstantDescs.CD_String;
+
+import java.lang.classfile.ClassTransform;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.CodeTransform;
+import java.lang.classfile.instruction.ConstantInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.List;
+
+/** The vanilla client changes Quench makes on its own, before any mod loads. */
+final class ClientPatches {
+    private static final ClassDesc BRANDING = ClassDesc.of("sh.pustka.quench.impl.client.Branding");
+    private static final String GUI = "net/minecraft/client/gui/GuiGraphicsExtractor";
+    private static final String TEXT = "(Lnet/minecraft/client/gui/Font;Ljava/lang/String;III)V";
+
+    private ClientPatches() {
+    }
+
+    static List<ClassPatch> all() {
+        return List.of(brand(), windowTitle(), titleScreen());
+    }
+
+    /**
+     * Reports the client brand as "quench", the way every loader identifies itself. Servers,
+     * the F3 screen and crash reports read it, and vanilla's modded check marks the game as
+     * modded (the "*" in the window title, "(Modded)" on the title screen).
+     */
+    private static ClassPatch brand() {
+        return new ClassPatch("net.minecraft.client.ClientBrandRetriever", "report the client brand as quench",
+                applied -> inMethod("getClientModName", "()Ljava/lang/String;", (code, element) -> {
+                    if (element instanceof ConstantInstruction constant && "vanilla".equals(constant.constantValue())) {
+                        code.ldc("quench");
+                        applied.run();
+                    } else {
+                        code.with(element);
+                    }
+                }));
+    }
+
+    /** "Minecraft* 26.1.2" becomes "Minecraft* 26.1.2 (Quench 0.1.0)" by wrapping the version name. */
+    private static ClassPatch windowTitle() {
+        return new ClassPatch("net.minecraft.client.Minecraft", "show Quench in the window title",
+                applied -> inMethod("createTitle", "()Ljava/lang/String;", (code, element) -> {
+                    code.with(element);
+                    if (isCall(element, "net/minecraft/WorldVersion", "name", "()Ljava/lang/String;")) {
+                        code.invokestatic(BRANDING, "windowTitleVersion", MethodTypeDesc.of(CD_String, CD_String));
+                        applied.run();
+                    }
+                }));
+    }
+
+    /**
+     * Redirects the call that draws "Minecraft 26.1.2" in the bottom-left corner to a hook
+     * that draws it plus a Quench line above, in the same fading color.
+     */
+    private static ClassPatch titleScreen() {
+        return new ClassPatch("net.minecraft.client.gui.screens.TitleScreen", "show Quench on the title screen", applied -> {
+            boolean[] redirected = {false};
+            return inMethod("extractRenderState", "(L" + GUI + ";IIF)V", (code, element) -> {
+                if (!redirected[0] && isCall(element, GUI, "text", TEXT)) {
+                    // The receiver becomes the first argument, so the operand stack is unchanged
+                    code.invokestatic(BRANDING, "titleScreenVersion", MethodTypeDesc.ofDescriptor("(L" + GUI + ";" + TEXT.substring(1)));
+                    redirected[0] = true;
+                    applied.run();
+                } else {
+                    code.with(element);
+                }
+            });
+        });
+    }
+
+    private static ClassTransform inMethod(String name, String descriptor, CodeTransform code) {
+        return ClassTransform.transformingMethodBodies(
+                method -> method.methodName().equalsString(name) && method.methodType().equalsString(descriptor), code);
+    }
+
+    private static boolean isCall(CodeElement element, String owner, String name, String descriptor) {
+        return element instanceof InvokeInstruction call
+                && call.owner().asInternalName().equals(owner)
+                && call.name().equalsString(name)
+                && call.type().equalsString(descriptor);
+    }
+}
