@@ -7,6 +7,7 @@
     "main": ["com.example.fakemod.FakeMod"],
     "client": ["com.example.fakemod.FakeClient"]
   },
+  "mixins": ["fakemod.mixins.json"],
   "depends": {
     "minecraft": "1.0.x",
     "java": ">=25"

@@ -68,6 +68,13 @@ public final class TongsPlugin implements Plugin<Project> {
             repo.setUrl(minecraft.repository().toUri());
             repo.metadataSources(MavenArtifactRepository.MetadataSources::mavenPom);
         });
+        // Quench's own dependencies: Fabric's Mixin fork, and ASM from Maven Central
+        project.getRepositories().maven(repo -> {
+            repo.setName("Fabric");
+            repo.setUrl("https://maven.fabricmc.net/");
+            repo.content(content -> content.includeGroup("net.fabricmc"));
+        });
+        project.getRepositories().mavenCentral();
 
         // Dependencies are declared lazily, so nothing downloads until a classpath is resolved
         DependencyFactory factory = project.getDependencyFactory();

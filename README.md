@@ -6,7 +6,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load and their entrypoints run, but there's no Mixin support or mod API yet beyond entrypoints.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run and their Mixins apply, but there's no mod API yet beyond entrypoints.
 
 ## What's here
 
@@ -154,6 +154,34 @@ Quench can't start because of 2 problems with your mods:
 ```
 
 During development, `runClient` and `runServer` load the project being built as a mod; Tongs passes its classes and resources folders to Quench.
+
+### Mixins
+
+Quench runs [Mixin](https://github.com/FabricMC/Mixin) using Fabric's fork, the same version Fabric Loader uses on 26.3. Mods list their Mixin configs in `quench.mod.json`:
+
+```json
+"mixins": ["examplemod.mixins.json"]
+```
+
+The config is a standard Mixin config. Classes under `client` or `server` apply only on that side:
+
+```json
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.example.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["TitleScreenMixin"],
+  "server": ["DedicatedServerMixin"]
+}
+```
+
+- **No refmaps:** 26.x is unobfuscated, so Mixins target vanilla's real names and need no refmaps or annotation processor.
+- **Mixin starts only when needed:** only if some mod lists a config. Without one, startup doesn't pay for it.
+- **Patch order:** Mixins apply after Quench's own patches.
+- **Caching:** the transform cache holds only Quench's own patches for now, so Mixins are applied again on every launch.
+
+The spec's [Mod API design](Minecraft%20Loader%20Spec.md#mod-api-design) explains why mods that use Mixins count as tied to one Minecraft version.
 
 ## How Quench boots the game
 

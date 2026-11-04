@@ -40,11 +40,23 @@ class ModLoadingTest {
         }
     }
 
+    private interface WhileRunning {
+        void check(GameClassLoader game) throws Exception;
+    }
+
     private void launch() throws Throwable {
+        launch(game -> { });
+    }
+
+    /** Launches the fake game, then runs the check against the game class loader before closing it. */
+    private void launch(WhileRunning whileRunning) throws Throwable {
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
         try (URLClassLoader classpath = new URLClassLoader(new URL[] {fakeGame.toUri().toURL()}, null)) {
             Launch.run("client", "net.minecraft.client.main.Main", GamePatches.client(),
                     new String[] {"--gameDir", gameDirectory.toString()}, classpath);
+            if (Thread.currentThread().getContextClassLoader() instanceof GameClassLoader game) {
+                whileRunning.check(game);
+            }
         } finally {
             // Launch leaves its loader as the context loader; close it so Windows lets the temp folder go
             if (Thread.currentThread().getContextClassLoader() instanceof GameClassLoader game) {
@@ -59,7 +71,11 @@ class ModLoadingTest {
         Files.createDirectories(gameDirectory.resolve("mods"));
         Files.copy(fakeMod, gameDirectory.resolve("mods").resolve("fake-mod.jar"));
 
-        launch();
+        launch(game -> {
+            // Quench's window title patch runs first, then the mod's Mixin on top of it
+            Object minecraft = game.loadClass("net.minecraft.client.Minecraft").getConstructor().newInstance();
+            assertEquals("Minecraft 1.0-test (Quench dev) + mixin", minecraft.getClass().getMethod("title").invoke(minecraft));
+        });
 
         assertEquals("quench-game", System.getProperty("fake.mod.main"), "the mod's classes come from the game class loader");
         assertEquals("true", System.getProperty("fake.mod.sawBootstrap"), "entrypoints run after the bootstrap's work");

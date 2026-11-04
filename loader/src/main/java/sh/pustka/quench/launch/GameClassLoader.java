@@ -36,7 +36,9 @@ import org.slf4j.LoggerFactory;
 final class GameClassLoader extends URLClassLoader {
     private static final Logger LOGGER = LoggerFactory.getLogger("Quench");
     private static final List<String> PARENT_ONLY = List.of(
-            "java.", "javax.", "jdk.", "sun.", "com.sun.", "org.xml.", "org.w3c.", "sh.pustka.quench.launch.");
+            "java.", "javax.", "jdk.", "sun.", "com.sun.", "org.xml.", "org.w3c.", "sh.pustka.quench.launch.",
+            // Mixin and ASM run in the launch class loader, and transformed classes must share them
+            "org.spongepowered.", "org.objectweb.asm.");
 
     static {
         ClassLoader.registerAsParallelCapable();
@@ -47,6 +49,7 @@ final class GameClassLoader extends URLClassLoader {
     private final boolean verifyCache;
     private final Map<String, CodeSource> codeSources = new ConcurrentHashMap<>();
     private final Set<JarFile> openedJars = ConcurrentHashMap.newKeySet();
+    private volatile ClassProcessor processor;
 
     GameClassLoader(URL[] urls, ClassLoader parent, List<ClassPatch> patches) {
         this(urls, parent, patches, TransformCache.disabled(), false);
@@ -104,40 +107,62 @@ final class GameClassLoader extends URLClassLoader {
         return false;
     }
 
-    /** Defines the class if it lives in one of this loader's own jars, or returns null. */
+    /** Runs Mixin, or another processor, on every class after Quench's own patches. */
+    void process(ClassProcessor processor) {
+        this.processor = processor;
+    }
+
+    /** Whether this loader has already defined the class. */
+    boolean hasLoaded(String name) {
+        return findLoadedClass(name) != null;
+    }
+
+    /**
+     * Defines the class if it lives in one of this loader's own jars or the processor generates it,
+     * or returns null.
+     */
     private Class<?> defineGameClass(String name) throws ClassNotFoundException {
         String path = name.replace('.', '/') + ".class";
         URL url = findResource(path);
+        ClassProcessor processor = this.processor;
         if (url == null) {
-            return null;
+            // Mixin generates some classes, such as argument holders, that exist in no jar
+            byte[] generated = processor == null ? null : processor.generate(name);
+            if (generated == null) {
+                return null;
+            }
+            definePackageOf(name);
+            return defineClass(name, generated, 0, generated.length, (CodeSource) null);
         }
 
-        int lastDot = name.lastIndexOf('.');
-        if (lastDot > 0) {
-            String packageName = name.substring(0, lastDot);
-            if (getDefinedPackage(packageName) == null) {
-                try {
-                    definePackage(packageName, null, null, null, null, null, null, null);
-                } catch (IllegalArgumentException alreadyDefined) {
-                    // Another thread defined it first
-                }
-            }
-        }
+        definePackageOf(name);
         CodeSource source = codeSources.computeIfAbsent(codeSourceOf(url, path).toString(),
                 location -> new CodeSource(toUrl(location), (CodeSigner[]) null));
+        Object patched = patched(name, url);
+        if (processor == null) {
+            return patched instanceof ByteBuffer cached
+                    // Straight from the mapped cache file; the bytes never land on the heap
+                    ? defineClass(name, cached.duplicate(), source)
+                    : defineClass(name, (byte[]) patched, 0, ((byte[]) patched).length, source);
+        }
+        // The cache holds only Quench's patches; Mixin runs on top of them every launch
+        byte[] bytes = patched instanceof ByteBuffer cached ? toArray(cached) : (byte[]) patched;
+        byte[] processed = processor.process(name, bytes);
+        return defineClass(name, processed, 0, processed.length, source);
+    }
 
+    /** The class after Quench's own patches: a cached buffer, or bytes read and patched now. */
+    private Object patched(String name, URL url) throws ClassNotFoundException {
         if (!transformer.targets(name)) {
-            byte[] bytes = read(url, name);
-            return defineClass(name, bytes, 0, bytes.length, source);
+            return read(url, name);
         }
         TransformCache.Entry cached = cache.get(name);
         if (cached instanceof TransformCache.Patched patched && !verifyCache) {
-            // Straight from the mapped cache file; the bytes never land on the heap
-            return defineClass(name, patched.bytes().duplicate(), source);
+            return patched.bytes();
         }
         byte[] original = read(url, name);
         if (cached instanceof TransformCache.Unchanged && !verifyCache) {
-            return defineClass(name, original, 0, original.length, source);
+            return original;
         }
         byte[] bytes = transformer.transform(name, original);
         byte[] patched = bytes == original ? null : bytes;
@@ -147,7 +172,28 @@ final class GameClassLoader extends URLClassLoader {
             LOGGER.warn("Transform cache held stale bytes for {}; using freshly patched ones", name);
             cache.put(name, patched);
         }
-        return defineClass(name, bytes, 0, bytes.length, source);
+        return bytes;
+    }
+
+    private void definePackageOf(String className) {
+        int lastDot = className.lastIndexOf('.');
+        if (lastDot > 0) {
+            String packageName = className.substring(0, lastDot);
+            if (getDefinedPackage(packageName) == null) {
+                try {
+                    definePackage(packageName, null, null, null, null, null, null, null);
+                } catch (IllegalArgumentException alreadyDefined) {
+                    // Another thread defined it first
+                }
+            }
+        }
+    }
+
+    private static byte[] toArray(ByteBuffer buffer) {
+        ByteBuffer copy = buffer.duplicate();
+        byte[] bytes = new byte[copy.remaining()];
+        copy.get(bytes);
+        return bytes;
     }
 
     private byte[] read(URL url, String name) throws ClassNotFoundException {

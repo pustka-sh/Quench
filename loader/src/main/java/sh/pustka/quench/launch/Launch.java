@@ -23,6 +23,7 @@ import com.google.gson.JsonParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import sh.pustka.quench.launch.mixin.MixinSupport;
 import sh.pustka.quench.launch.mod.ModCandidate;
 import sh.pustka.quench.launch.mod.ModDiscovery;
 import sh.pustka.quench.launch.mod.ModLoadingException;
@@ -79,6 +80,7 @@ final class Launch {
                 cache, Boolean.getBoolean("quench.transformCache.verify"));
         Thread.currentThread().setContextClassLoader(classLoader);
         handOver(classLoader, side, mods);
+        startMixin(classLoader, side, mods);
 
         MethodHandle main = MethodHandles.publicLookup().findStatic(
                 classLoader.loadClass(minecraftMain), "main", MethodType.methodType(void.class, String[].class));
@@ -97,13 +99,28 @@ final class Launch {
             StringBuilder list = new StringBuilder();
             for (ModCandidate mod : mods) {
                 list.append(list.isEmpty() ? "" : ", ").append(mod.metadata().id()).append(' ').append(mod.metadata().version());
-                if (!mod.metadata().mixins().isEmpty()) {
-                    LOGGER.warn("{} lists Mixin configs, but Quench can't apply Mixins yet; they're ignored", mod.metadata().name());
-                }
             }
             LOGGER.info("Loading {} {}: {}", mods.size(), mods.size() == 1 ? "mod" : "mods", list);
         }
         return mods;
+    }
+
+    /**
+     * Starts Mixin if any mod lists a Mixin config. Mixin is never started otherwise, so a game
+     * without Mixin mods doesn't pay for it.
+     */
+    private static void startMixin(GameClassLoader classLoader, String side, List<ModCandidate> mods) {
+        List<MixinSupport.Config> configs = new ArrayList<>();
+        for (ModCandidate mod : mods) {
+            for (String file : mod.metadata().mixins()) {
+                configs.add(new MixinSupport.Config(file, mod.metadata().id(), mod.metadata().name()));
+            }
+        }
+        if (configs.isEmpty()) {
+            return;
+        }
+        LOGGER.info("Starting Mixin for {} {}", configs.size(), configs.size() == 1 ? "config" : "configs");
+        classLoader.process(MixinSupport.start(classLoader, classLoader::hasLoaded, side, configs));
     }
 
     /** Gives the mod list to the game side's Mods class, using only JDK types since it lives in another class loader. */

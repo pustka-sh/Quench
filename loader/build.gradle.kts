@@ -26,7 +26,8 @@ val fakeGameJar = tasks.register<Jar>("fakeGameJar") {
 
 // A tiny mod built against Quench's API, for testing discovery and entrypoints
 val fakeMod: SourceSet = sourceSets.create("fakeMod") {
-    compileClasspath += sourceSets.main.get().output
+    // Quench's API and Mixin's annotations, as a real mod would compile against
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
 }
 val fakeModJar = tasks.register<Jar>("fakeModJar") {
     archiveFileName = "fake-mod.jar"
@@ -35,6 +36,13 @@ val fakeModJar = tasks.register<Jar>("fakeModJar") {
 }
 
 dependencies {
+    // Mixin, as Fabric's fork, with the ASM it runs on; the versions Fabric Loader 0.20.1 uses on 26.3.
+    // api, because mods compile against Mixin's annotations and sometimes ASM types.
+    api("net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7") { isTransitive = false }
+    for (module in listOf("asm", "asm-analysis", "asm-commons", "asm-tree", "asm-util")) {
+        api("org.ow2.asm:$module:9.10.1")
+    }
+
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -50,6 +58,8 @@ tasks.jar {
 
 tasks.test {
     useJUnitPlatform()
+    // Mixin keeps global state for the whole JVM, so each test class gets a fresh one
+    forkEvery = 1
     // Minecraft's log4j config, which tests pick up from the classpath, writes logs/ into the working directory
     val testRun = layout.buildDirectory.dir("test-run")
     workingDir(testRun)
