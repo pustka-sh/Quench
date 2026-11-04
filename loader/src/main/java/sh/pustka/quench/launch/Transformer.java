@@ -3,7 +3,6 @@ package sh.pustka.quench.launch;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassTransform;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -29,37 +28,33 @@ final class Transformer {
                         .cached()));
     }
 
+    /**
+     * Applies each patch in its own pass over the previous pass's output. Chaining the transforms
+     * with {@link ClassTransform#andThen} instead silently dropped patches on different methods
+     * of the same class.
+     */
     byte[] transform(String className, byte[] bytes) {
         List<ClassPatch> forClass = patches.get(className);
         if (forClass == null) {
             return bytes;
         }
-        try {
-            List<AtomicBoolean> applied = new ArrayList<>();
-            ClassTransform combined = null;
-            for (ClassPatch patch : forClass) {
-                AtomicBoolean hit = new AtomicBoolean();
-                applied.add(hit);
-                ClassTransform transform = patch.transform().apply(() -> hit.set(true));
-                combined = combined == null ? transform : combined.andThen(transform);
-            }
-            byte[] patched = classFile.transformClass(classFile.parse(bytes), combined);
-
-            boolean changed = false;
-            for (int i = 0; i < forClass.size(); i++) {
-                ClassPatch patch = forClass.get(i);
-                if (applied.get(i).get()) {
-                    changed = true;
+        byte[] result = bytes;
+        for (ClassPatch patch : forClass) {
+            try {
+                AtomicBoolean applied = new AtomicBoolean();
+                byte[] patched = classFile.transformClass(classFile.parse(result), patch.transform().apply(() -> applied.set(true)));
+                if (applied.get()) {
+                    result = patched;
                     LOGGER.info("Patched {} to {}", className, patch.description());
                 } else {
                     LOGGER.warn("Couldn't patch {} to {}: the code it changes wasn't found, so this Minecraft version probably changed it",
                             className, patch.description());
                 }
+            } catch (RuntimeException e) {
+                // Skip only this patch; the class still gets the others
+                LOGGER.error("Failed to patch {} to {}; skipping that patch", className, patch.description(), e);
             }
-            return changed ? patched : bytes;
-        } catch (RuntimeException e) {
-            LOGGER.error("Failed to patch {}; loading it unchanged", className, e);
-            return bytes;
         }
+        return result;
     }
 }
