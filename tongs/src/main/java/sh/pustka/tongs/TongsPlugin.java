@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.gradle.StartParameter;
+import org.gradle.api.Action;
 import org.gradle.api.NamedDomainObjectProvider;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
@@ -121,9 +122,10 @@ public final class TongsPlugin implements Plugin<Project> {
         });
 
         SourceSet main = java.getSourceSets().getByName(SourceSet.MAIN_SOURCE_SET_NAME);
-        project.getTasks().register("runClient", RunClientTask.class, task -> {
+        // Each run task has a launch-spec twin configured the same way, which writes the command
+        // instead of running it, so benchmarks and IDE run configs launch exactly what Tongs does
+        Action<RunClientTask> configureClient = task -> {
             task.setGroup(GROUP);
-            task.setDescription("Runs the Minecraft client with this project on the classpath, through Quench if it's a dependency.");
             task.dependsOn(downloadAssets);
             task.classpath(main.getRuntimeClasspath());
             task.getMainClass().convention(meta.map(m ->
@@ -134,11 +136,9 @@ public final class TongsPlugin implements Plugin<Project> {
             task.getUsername().set(tongs.getUsername());
             task.getLauncherVersion().set(pluginVersion());
             task.setWorkingDir(tongs.getRunDirectory());
-        });
-
-        project.getTasks().register("runServer", RunServerTask.class, task -> {
+        };
+        Action<RunServerTask> configureServer = task -> {
             task.setGroup(GROUP);
-            task.setDescription("Runs the dedicated Minecraft server with this project on the classpath, through Quench if it's a dependency.");
             task.classpath(main.getOutput(), serverRuntime);
             task.getMainClass().convention(version.map(v ->
                     quench.get().getDependencies().isEmpty() ? minecraft.server(v).mainClass() : QUENCH_SERVER_MAIN));
@@ -147,8 +147,27 @@ public final class TongsPlugin implements Plugin<Project> {
             task.jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow");
             task.args("nogui");
             task.setWorkingDir(tongs.getServerRunDirectory());
+        };
+
+        project.getTasks().register("runClient", RunClientTask.class, task -> {
+            configureClient.execute(task);
+            task.setDescription("Runs the Minecraft client with this project on the classpath, through Quench if it's a dependency.");
+        });
+        project.getTasks().register("clientLaunchSpec", RunClientTask.class, task -> {
+            configureClient.execute(task);
+            task.setDescription("Writes the command runClient would run to build/tongs/launch/client.json.");
+            task.getLaunchSpecFile().set(project.getLayout().getBuildDirectory().file("tongs/launch/client.json"));
+        });
+        project.getTasks().register("runServer", RunServerTask.class, task -> {
+            configureServer.execute(task);
+            task.setDescription("Runs the dedicated Minecraft server with this project on the classpath, through Quench if it's a dependency.");
             // Lets the server console take commands such as "stop"
             task.setStandardInput(System.in);
+        });
+        project.getTasks().register("serverLaunchSpec", RunServerTask.class, task -> {
+            configureServer.execute(task);
+            task.setDescription("Writes the command runServer would run to build/tongs/launch/server.json.");
+            task.getLaunchSpecFile().set(project.getLayout().getBuildDirectory().file("tongs/launch/server.json"));
         });
     }
 

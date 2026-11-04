@@ -15,6 +15,7 @@ The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 | [`loader/`](loader) | The Quench loader (`sh.pustka.quench`): launch entries, game class loader and class patching |
 | [`tongs/`](tongs) | Tongs (`sh.pustka.tongs`), the Gradle plugin for Quench mods: sets up Minecraft and runs the game |
 | [`example-mod/`](example-mod) | A test project that uses Tongs and runs the game through Quench |
+| [`bench/`](bench) | The startup benchmark: a harness, a probe agent, and one launch profile per loader it compares |
 
 ## Requirements
 
@@ -46,6 +47,28 @@ The server runs from `example-mod/run/server/`. On its first run it writes `eula
 
 The loader's tests run against a small fake game jar built from [`loader/src/fakeGame`](loader/src/fakeGame), so they don't need Minecraft. Its classes have the same shape as the vanilla code Quench patches.
 
+## Benchmarks
+
+```bash
+./gradlew :bench:benchmark -Pbench.acceptEula=true
+```
+
+This times vanilla Minecraft and Minecraft through Quench (no mods) starting up, as the spec's success metrics define it:
+- **Client:** from process start to the title screen, the moment the loading overlay is gone.
+- **Server:** from process start to the "Done" line.
+
+Each profile gets one warm-up run, then 10 measured runs, with the profiles taking turns. Each run also records CPU time, heap after a GC, non-heap memory and classes loaded. The report goes to `bench/build/reports/bench/report.md`, and every run's raw numbers to `results.json` next to it.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `-Pbench.runs=N` | 10 | Measured runs per profile |
+| `-Pbench.sides=client` | `client,server` | Which sides to benchmark |
+| `-Pbench.acceptEula=true` | off | Writes `eula=true` into the benchmark servers' folders, which accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA). Without it, server benchmarks stop and explain why |
+
+Game windows open and close during client runs, so leave the machine alone while it works.
+
+Every run is launched with exactly the command Tongs would use: `clientLaunchSpec` and `serverLaunchSpec` write it to JSON instead of running it. A small Java agent ([`bench/src/main/java/sh/pustka/quench/bench/probe`](bench/src/main/java/sh/pustka/quench/bench/probe)) records the measurements at the marker and then ends the process. It works the same way whichever loader runs the game, so comparing other loaders only needs another launch profile next to [`bench/vanilla`](bench/vanilla) and [`bench/quench`](bench/quench).
+
 ## Using Tongs in a mod
 
 ```kotlin
@@ -54,7 +77,7 @@ plugins {
 }
 
 tongs {
-    minecraftVersion = "26.3"
+    minecraftVersion = "26.3" // this repo reads it from gradle.properties
     // runDirectory = layout.projectDirectory.dir("run")
     // serverRunDirectory = layout.projectDirectory.dir("run/server")
     // username = "Dev"
@@ -73,6 +96,7 @@ Tongs applies `java-library`, picks the Java toolchain from Mojang's version fil
 | `runClient` | Starts the client with the same arguments the official launcher would use |
 | `runServer` | Starts the dedicated server from its unpacked jar, with `nogui` |
 | `downloadAssets` | Downloads textures, sounds and language files (`runClient` depends on it) |
+| `clientLaunchSpec`, `serverLaunchSpec` | Write the exact command `runClient` or `runServer` would run to `build/tongs/launch/`, without starting the game |
 
 ## How Quench boots the game
 

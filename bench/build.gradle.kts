@@ -1,0 +1,61 @@
+plugins {
+    java
+}
+
+java {
+    // The probe rewrites game classes with the Class-File API, final since Java 24
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("com.google.code.gson:gson:2.13.2")
+}
+
+// The Java agent every benchmarked game runs with; only the probe package goes in it
+val probeJar = tasks.register<Jar>("probeJar") {
+    archiveFileName = "probe.jar"
+    destinationDirectory = layout.buildDirectory.dir("probe")
+    from(sourceSets.main.map { it.output }) {
+        include("sh/pustka/quench/bench/probe/**")
+    }
+    manifest.attributes("Premain-Class" to "sh.pustka.quench.bench.probe.Probe")
+}
+
+val profiles = listOf("vanilla", "quench")
+val sides = providers.gradleProperty("bench.sides").getOrElse("client,server").split(",").map { it.trim() }
+
+tasks.register<JavaExec>("benchmark") {
+    group = "verification"
+    description = "Times vanilla Minecraft and Minecraft through Quench starting up. " +
+            "Options: -Pbench.runs=10, -Pbench.sides=client,server, -Pbench.acceptEula=true (needed for the server)."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass = "sh.pustka.quench.bench.Harness"
+    for (profile in profiles) {
+        for (side in sides) {
+            dependsOn(":bench:$profile:${side}LaunchSpec")
+        }
+    }
+
+    val specs = profiles.flatMap { profile ->
+        sides.map { side -> "$profile-$side=" + rootDir.resolve("bench/$profile/build/tongs/launch/$side.json").absolutePath }
+    }
+    val probe = probeJar.flatMap { it.archiveFile }
+    val out = layout.buildDirectory.dir("reports/bench")
+    val runs = providers.gradleProperty("bench.runs").orElse("10")
+    val acceptEula = providers.gradleProperty("bench.acceptEula").map { it.toBoolean() }.orElse(false)
+    val minecraft = providers.gradleProperty("minecraftVersion")
+    argumentProviders.add(CommandLineArgumentProvider {
+        buildList {
+            specs.forEach { add("--spec"); add(it) }
+            add("--probe"); add(probe.get().asFile.absolutePath)
+            add("--out"); add(out.get().asFile.absolutePath)
+            add("--runs"); add(runs.get())
+            add("--minecraft"); add(minecraft.get())
+            if (acceptEula.get()) add("--accept-eula")
+        }
+    })
+}

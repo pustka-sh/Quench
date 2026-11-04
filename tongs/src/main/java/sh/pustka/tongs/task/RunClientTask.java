@@ -14,7 +14,6 @@ import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.Internal;
-import org.gradle.api.tasks.JavaExec;
 import org.gradle.work.DisableCachingByDefault;
 
 import sh.pustka.tongs.minecraft.LaunchArguments;
@@ -26,7 +25,7 @@ import sh.pustka.tongs.minecraft.VersionMeta;
  * as an offline player. Singleplayer works; online-mode servers need a real account.
  */
 @DisableCachingByDefault(because = "Runs the game")
-public abstract class RunClientTask extends JavaExec {
+public abstract class RunClientTask extends GameRunTask {
 
     @Internal
     public abstract RegularFileProperty getVersionJson();
@@ -45,11 +44,15 @@ public abstract class RunClientTask extends JavaExec {
     public abstract Property<String> getLauncherVersion();
 
     @Override
-    public void exec() {
+    protected String side() {
+        return "client";
+    }
+
+    @Override
+    protected void prepareLaunch() {
         VersionMeta meta;
         try {
             meta = VersionMeta.read(getVersionJson().get().getAsFile().toPath());
-            Files.createDirectories(getWorkingDir().toPath());
             Files.createDirectories(getNativesDirectory().get().getAsFile().toPath());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -91,8 +94,6 @@ public abstract class RunClientTask extends JavaExec {
         List<String> game = new ArrayList<>(LaunchArguments.game(LaunchArguments.select(meta.arguments("game"), platform, features), values));
         game.addAll(getArgs());
         setArgs(game);
-
-        super.exec();
     }
 
     /** The UUID Minecraft itself derives for an offline player name, without dashes as the launcher passes it. */

@@ -3,7 +3,7 @@ plugins {
 }
 
 tongs {
-    minecraftVersion = "26.3"
+    minecraftVersion = providers.gradleProperty("minecraftVersion")
 }
 
 dependencies {

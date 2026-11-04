@@ -1,0 +1,189 @@
+package sh.pustka.quench.bench;
+
+import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.DoubleFunction;
+
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+
+/** Writes report.md for people and results.json with every run for further analysis. */
+final class Report {
+    private static final double MB = 1024 * 1024;
+    /** The spec's headline target: title screen in under 20 seconds. */
+    private static final double TITLE_SCREEN_TARGET_MS = 20_000;
+
+    private record Metric(String key, String label, DoubleFunction<String> format) {
+    }
+
+    private static final List<Metric> METRICS = List.of(
+            new Metric("startToMarkMs", "Start to marker", ms -> String.format(Locale.ROOT, "%.2f s", ms / 1000)),
+            new Metric("cpuTimeMs", "CPU time", ms -> String.format(Locale.ROOT, "%.1f s", ms / 1000)),
+            new Metric("heapUsedBytes", "Heap after GC", bytes -> String.format(Locale.ROOT, "%.0f MB", bytes / MB)),
+            new Metric("nonHeapUsedBytes", "Non-heap", bytes -> String.format(Locale.ROOT, "%.0f MB", bytes / MB)),
+            new Metric("loadedClasses", "Classes loaded", count -> String.format(Locale.ROOT, "%,.0f", count)));
+
+    private Report() {
+    }
+
+    static void write(Path out, String minecraft, int warmup, int runs, Map<String, LaunchSpec> profiles, List<Run> results) throws IOException {
+        String javaVersion = results.stream().filter(Run::succeeded).findFirst()
+                .map(run -> run.values().get("javaVersion").getAsString()).orElse("unknown");
+        StringBuilder md = new StringBuilder();
+        md.append("# Quench startup benchmark\n\n");
+        md.append(String.format(Locale.ROOT, "Minecraft %s · %d measured runs per profile after %d warm-up · %s%n%n",
+                minecraft, runs, warmup, LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))));
+        md.append("Machine: ").append(Machine.describe()).append(" · Java ").append(javaVersion).append("\n\n");
+        md.append("Start to marker is process start to the title screen (client: the loading overlay is gone) "
+                + "or to the \"Done\" line (server). Figures are medians unless noted.\n\n");
+
+        md.append("## Start to marker\n\n");
+        md.append("| Profile | Median | Min | Max | Runs |\n| --- | --- | --- | --- | --- |\n");
+        for (String profile : profiles.keySet()) {
+            List<Double> values = values(results, profile, "startToMarkMs");
+            long failed = results.stream().filter(r -> r.profile().equals(profile) && !r.succeeded()).count();
+            Metric time = METRICS.getFirst();
+            md.append("| ").append(profile).append(" | ")
+                    .append(format(time, median(values))).append(" | ")
+                    .append(format(time, values.isEmpty() ? Double.NaN : Collections.min(values))).append(" | ")
+                    .append(format(time, values.isEmpty() ? Double.NaN : Collections.max(values))).append(" | ")
+                    .append(values.size()).append(failed > 0 ? " (" + failed + " failed)" : "").append(" |\n");
+        }
+
+        md.append("\n## Quench compared with vanilla\n\n");
+        md.append("| Side | Metric | Vanilla | Quench | Difference |\n| --- | --- | --- | --- | --- |\n");
+        for (String side : List.of("client", "server")) {
+            String vanilla = "vanilla-" + side;
+            String quench = "quench-" + side;
+            if (!profiles.containsKey(vanilla) || !profiles.containsKey(quench)) {
+                continue;
+            }
+            for (Metric metric : METRICS) {
+                double v = median(values(results, vanilla, metric.key()));
+                double q = median(values(results, quench, metric.key()));
+                md.append("| ").append(side).append(" | ").append(metric.label()).append(" | ")
+                        .append(format(metric, v)).append(" | ").append(format(metric, q)).append(" | ")
+                        .append(String.format(Locale.ROOT, "%+.1f%%", (q - v) / v * 100)).append(" |\n");
+            }
+        }
+
+        md.append("\n## Headline target\n\n");
+        for (String profile : profiles.keySet()) {
+            if (!profiles.get(profile).isClient()) {
+                continue;
+            }
+            double median = median(values(results, profile, "startToMarkMs"));
+            md.append(String.format(Locale.ROOT, "- %s: %.2f s to the title screen, %s the 20 s target%n",
+                    profile, median / 1000, median < TITLE_SCREEN_TARGET_MS ? "under" : "OVER"));
+        }
+
+        List<Run> failures = results.stream().filter(r -> !r.succeeded()).toList();
+        if (!failures.isEmpty()) {
+            md.append("\n## Failed runs\n\n");
+            failures.forEach(r -> md.append("- ").append(r.profile()).append(" #").append(r.index()).append(": ").append(r.failure()).append('\n'));
+        }
+
+        Files.writeString(out.resolve("report.md"), md.toString(), StandardCharsets.UTF_8);
+        Files.writeString(out.resolve("results.json"), json(minecraft, javaVersion, results), StandardCharsets.UTF_8);
+        System.out.println();
+        System.out.print(md);
+    }
+
+    private static List<Double> values(List<Run> results, String profile, String metric) {
+        List<Double> values = new ArrayList<>();
+        for (Run run : results) {
+            if (run.profile().equals(profile) && run.succeeded()) {
+                values.add(run.value(metric));
+            }
+        }
+        return values;
+    }
+
+    private static double median(List<Double> values) {
+        if (values.isEmpty()) {
+            return Double.NaN;
+        }
+        List<Double> sorted = new ArrayList<>(values);
+        Collections.sort(sorted);
+        int middle = sorted.size() / 2;
+        return sorted.size() % 2 == 1 ? sorted.get(middle) : (sorted.get(middle - 1) + sorted.get(middle)) / 2;
+    }
+
+    private static String format(Metric metric, double value) {
+        return Double.isNaN(value) ? "n/a" : metric.format().apply(value);
+    }
+
+    private static String json(String minecraft, String javaVersion, List<Run> results) {
+        JsonObject root = new JsonObject();
+        root.addProperty("minecraft", minecraft);
+        root.addProperty("java", javaVersion);
+        root.addProperty("machine", Machine.describe());
+        JsonArray runs = new JsonArray();
+        for (Run run : results) {
+            JsonObject entry = new JsonObject();
+            entry.addProperty("profile", run.profile());
+            entry.addProperty("side", run.side());
+            entry.addProperty("run", run.index());
+            if (run.succeeded()) {
+                entry.add("values", run.values());
+            } else {
+                entry.addProperty("failure", run.failure());
+            }
+            runs.add(entry);
+        }
+        root.add("runs", runs);
+        return new GsonBuilder().setPrettyPrinting().create().toJson(root);
+    }
+
+    /** Enough about the machine to compare reports from different runs. */
+    private static final class Machine {
+        static String describe() {
+            String memory = ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os
+                    ? String.format(Locale.ROOT, "%.0f GB RAM", os.getTotalMemorySize() / (MB * 1024)) : "unknown RAM";
+            return String.format(Locale.ROOT, "%s, %d threads, %s, %s %s", cpuName(),
+                    Runtime.getRuntime().availableProcessors(), memory, System.getProperty("os.name"), System.getProperty("os.version"));
+        }
+
+        private static String cpuName() {
+            String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+            try {
+                if (os.startsWith("windows")) {
+                    String output = command("reg", "query", "HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "/v", "ProcessorNameString");
+                    int index = output.indexOf("REG_SZ");
+                    if (index >= 0) {
+                        return output.substring(index + "REG_SZ".length()).strip();
+                    }
+                } else if (os.startsWith("mac")) {
+                    return command("sysctl", "-n", "machdep.cpu.brand_string").strip();
+                } else {
+                    for (String line : Files.readAllLines(Path.of("/proc/cpuinfo"))) {
+                        if (line.startsWith("model name")) {
+                            return line.substring(line.indexOf(':') + 1).strip();
+                        }
+                    }
+                }
+            } catch (IOException | InterruptedException e) {
+                // Fall through to the generic name
+            }
+            return "unknown CPU";
+        }
+
+        private static String command(String... command) throws IOException, InterruptedException {
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            process.waitFor();
+            return output;
+        }
+    }
+}

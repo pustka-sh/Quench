@@ -1,10 +1,5 @@
 package sh.pustka.tongs.task;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-
-import org.gradle.api.tasks.JavaExec;
 import org.gradle.work.DisableCachingByDefault;
 
 /**
@@ -12,15 +7,10 @@ import org.gradle.work.DisableCachingByDefault;
  * anyone's behalf: on the first run the server writes eula.txt and stops until it says true.
  */
 @DisableCachingByDefault(because = "Runs the game")
-public abstract class RunServerTask extends JavaExec {
+public abstract class RunServerTask extends GameRunTask {
 
     @Override
-    public void exec() {
-        try {
-            Files.createDirectories(getWorkingDir().toPath());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-        super.exec();
+    protected String side() {
+        return "server";
     }
 }

@@ -9,7 +9,7 @@ version = "0.1.0-SNAPSHOT"
 base.archivesName = "quench"
 
 tongs {
-    minecraftVersion = "26.3"
+    minecraftVersion = providers.gradleProperty("minecraftVersion")
 }
 
 repositories {
