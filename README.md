@@ -57,13 +57,14 @@ This times Minecraft starting up three ways, all with no mods: vanilla, through 
 - **Client:** from process start to the title screen, the moment the loading overlay is gone.
 - **Server:** from process start to the "Done" line.
 
-Each profile gets one warm-up run, then 10 measured runs, with the profiles taking turns. Each run also records CPU time, heap after a GC, non-heap memory and classes loaded. The report goes to `bench/build/reports/bench/report.md`, and every run's raw numbers to `results.json` next to it.
+Each profile gets one warm-up run, then 10 measured runs, with the profiles taking turns. Each run also records CPU time, the live heap (what a full GC leaves, counted by a class histogram), non-heap memory and classes loaded. The report goes to `bench/build/reports/bench/report.md`, and every run's raw numbers to `results.json` next to it.
 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `-Pbench.runs=N` | 10 | Measured runs per profile |
 | `-Pbench.profiles=vanilla,quench` | `vanilla,quench,fabric` | Which launch profiles to compare |
 | `-Pbench.sides=client` | `client,server` | Which sides to benchmark |
+| `-Pbench.histograms=true` | off | Also writes each run's full class histogram next to its result, for finding what takes up the heap |
 | `-Pbench.acceptEula=true` | off | Writes `eula=true` into the benchmark servers' folders, which accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA). Without it, server benchmarks stop and explain why |
 
 Game windows open and close during client runs, so leave the machine alone while it works.

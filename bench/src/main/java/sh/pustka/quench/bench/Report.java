@@ -35,7 +35,7 @@ final class Report {
     private static final List<Metric> METRICS = List.of(
             new Metric("startToMarkMs", "Start to marker", ms -> String.format(Locale.ROOT, "%.2f s", ms / 1000)),
             new Metric("cpuTimeMs", "CPU time", ms -> String.format(Locale.ROOT, "%.1f s", ms / 1000)),
-            new Metric("heapUsedBytes", "Heap after GC", bytes -> String.format(Locale.ROOT, "%.0f MB", bytes / MB)),
+            new Metric("liveHeapBytes", "Live heap", bytes -> String.format(Locale.ROOT, "%.1f MB", bytes / MB)),
             new Metric("nonHeapUsedBytes", "Non-heap", bytes -> String.format(Locale.ROOT, "%.0f MB", bytes / MB)),
             new Metric("loadedClasses", "Classes loaded", count -> String.format(Locale.ROOT, "%,.0f", count)));
 
@@ -51,7 +51,8 @@ final class Report {
                 minecraft, runs, warmup, LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))));
         md.append("Machine: ").append(Machine.describe()).append(" · Java ").append(javaVersion).append("\n\n");
         md.append("Start to marker is process start to the title screen (client: the loading overlay is gone) "
-                + "or to the \"Done\" line (server). Figures are medians unless noted.\n\n");
+                + "or to the \"Done\" line (server). Live heap is what a full GC leaves at the marker, from a class histogram. "
+                + "Figures are medians unless noted.\n\n");
 
         md.append("## Start to marker\n\n");
         md.append("| Profile | Median | Min | Max | Runs |\n| --- | --- | --- | --- | --- |\n");

@@ -34,6 +34,7 @@ tasks.register<JavaExec>("benchmark") {
             "-Pbench.profiles=vanilla,quench,fabric, -Pbench.sides=client,server, -Pbench.acceptEula=true (needed for the server)."
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "sh.pustka.quench.bench.Harness"
+    dependsOn(probeJar)
     for (profile in profiles) {
         for (side in sides) {
             dependsOn(":bench:$profile:${side}LaunchSpec")
@@ -48,6 +49,7 @@ tasks.register<JavaExec>("benchmark") {
     val runs = providers.gradleProperty("bench.runs").orElse("10")
     val acceptEula = providers.gradleProperty("bench.acceptEula").map { it.toBoolean() }.orElse(false)
     val minecraft = providers.gradleProperty("minecraftVersion")
+    val histograms = providers.gradleProperty("bench.histograms").map { it.toBoolean() }.orElse(false)
     argumentProviders.add(CommandLineArgumentProvider {
         buildList {
             specs.forEach { add("--spec"); add(it) }
@@ -56,6 +58,7 @@ tasks.register<JavaExec>("benchmark") {
             add("--runs"); add(runs.get())
             add("--minecraft"); add(minecraft.get())
             if (acceptEula.get()) add("--accept-eula")
+            if (histograms.get()) add("--histograms")
         }
     })
 }

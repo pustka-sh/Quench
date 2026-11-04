@@ -30,12 +30,14 @@ public final class Harness {
     private final Path probe;
     private final Path runsDirectory;
     private final Duration timeout;
+    private final boolean histograms;
 
-    private Harness(Map<String, LaunchSpec> profiles, Path probe, Path runsDirectory, Duration timeout) {
+    private Harness(Map<String, LaunchSpec> profiles, Path probe, Path runsDirectory, Duration timeout, boolean histograms) {
         this.profiles = profiles;
         this.probe = probe;
         this.runsDirectory = runsDirectory;
         this.timeout = timeout;
+        this.histograms = histograms;
     }
 
     public static void main(String[] args) throws Exception {
@@ -47,6 +49,7 @@ public final class Harness {
         int timeoutSeconds = 300;
         String minecraft = "unknown";
         boolean acceptEula = false;
+        boolean histograms = false;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--spec" -> {
@@ -60,6 +63,7 @@ public final class Harness {
                 case "--timeout" -> timeoutSeconds = Integer.parseInt(args[++i]);
                 case "--minecraft" -> minecraft = args[++i];
                 case "--accept-eula" -> acceptEula = true;
+                case "--histograms" -> histograms = true;
                 default -> throw new IllegalArgumentException("Unknown option " + args[i]);
             }
         }
@@ -69,7 +73,7 @@ public final class Harness {
 
         Path runsDirectory = out.resolve("runs");
         Files.createDirectories(runsDirectory);
-        Harness harness = new Harness(profiles, probe, runsDirectory, Duration.ofSeconds(timeoutSeconds));
+        Harness harness = new Harness(profiles, probe, runsDirectory, Duration.ofSeconds(timeoutSeconds), histograms);
         for (Map.Entry<String, LaunchSpec> profile : profiles.entrySet()) {
             prepare(profile.getKey(), profile.getValue(), acceptEula);
         }
@@ -131,6 +135,10 @@ public final class Harness {
         List<String> command = new ArrayList<>();
         command.add(spec.java());
         command.addAll(spec.jvmArgs());
+        if (histograms) {
+            // The probe always takes a histogram; this also writes it out, as <run>.json.histogram.txt
+            command.add("-Dquench.probe.histogram=true");
+        }
         command.add("-javaagent:" + probe.toAbsolutePath() + "=" + result.toAbsolutePath());
         command.add("-cp");
         command.add(String.join(File.pathSeparator, spec.classpath()));
@@ -164,8 +172,8 @@ public final class Harness {
         if (failure != null) {
             System.out.printf("  %-16s %s%n", label, "FAILED: " + failure);
         } else {
-            System.out.printf("  %-16s %6.2f s to %s, %4d MB heap%n", label, run.value("startToMarkMs") / 1000,
-                    spec.isClient() ? "title screen" : "Done", (long) (run.value("heapUsedBytes") / (1024 * 1024)));
+            System.out.printf("  %-16s %6.2f s to %s, %6.1f MB live heap%n", label, run.value("startToMarkMs") / 1000,
+                    spec.isClient() ? "title screen" : "Done", run.value("liveHeapBytes") / (1024 * 1024));
         }
         return run;
     }
