@@ -7,6 +7,7 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.ByteBuffer;
 import java.security.CodeSigner;
 import java.security.CodeSource;
 import java.util.ArrayList;
@@ -18,6 +19,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Loads Minecraft's classes (and Quench's game-side hooks) itself instead of leaving them to
  * the system class loader, so each class passes through the {@link Transformer} first.
@@ -27,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * patched (unsigned) and original (signed) classes in one package is rejected by the JVM.
  */
 final class GameClassLoader extends URLClassLoader {
+    private static final Logger LOGGER = LoggerFactory.getLogger("Quench");
     private static final List<String> PARENT_ONLY = List.of(
             "java.", "javax.", "jdk.", "sun.", "com.sun.", "org.xml.", "org.w3c.", "sh.pustka.quench.launch.");
 
@@ -35,11 +40,20 @@ final class GameClassLoader extends URLClassLoader {
     }
 
     private final Transformer transformer;
+    private final TransformCache cache;
+    private final boolean verifyCache;
     private final Map<String, CodeSource> codeSources = new ConcurrentHashMap<>();
 
     GameClassLoader(URL[] urls, ClassLoader parent, List<ClassPatch> patches) {
+        this(urls, parent, patches, TransformCache.disabled(), false);
+    }
+
+    /** @param verifyCache patch every class anyway and report cached bytes that differ, for debugging the cache */
+    GameClassLoader(URL[] urls, ClassLoader parent, List<ClassPatch> patches, TransformCache cache, boolean verifyCache) {
         super("quench-game", urls, parent);
         this.transformer = new Transformer(patches, this);
+        this.cache = cache;
+        this.verifyCache = verifyCache;
     }
 
     @Override
@@ -93,13 +107,6 @@ final class GameClassLoader extends URLClassLoader {
         if (url == null) {
             return null;
         }
-        byte[] bytes;
-        try (InputStream in = url.openStream()) {
-            bytes = in.readAllBytes();
-        } catch (IOException e) {
-            throw new ClassNotFoundException(name, e);
-        }
-        bytes = transformer.transform(name, bytes);
 
         int lastDot = name.lastIndexOf('.');
         if (lastDot > 0) {
@@ -114,7 +121,45 @@ final class GameClassLoader extends URLClassLoader {
         }
         CodeSource source = codeSources.computeIfAbsent(codeSourceOf(url, path).toString(),
                 location -> new CodeSource(toUrl(location), (CodeSigner[]) null));
+
+        if (!transformer.targets(name)) {
+            byte[] bytes = read(url, name);
+            return defineClass(name, bytes, 0, bytes.length, source);
+        }
+        TransformCache.Entry cached = cache.get(name);
+        if (cached instanceof TransformCache.Patched patched && !verifyCache) {
+            // Straight from the mapped cache file; the bytes never land on the heap
+            return defineClass(name, patched.bytes().duplicate(), source);
+        }
+        byte[] original = read(url, name);
+        if (cached instanceof TransformCache.Unchanged && !verifyCache) {
+            return defineClass(name, original, 0, original.length, source);
+        }
+        byte[] bytes = transformer.transform(name, original);
+        byte[] patched = bytes == original ? null : bytes;
+        if (cached == null) {
+            cache.put(name, patched);
+        } else if (!matches(cached, patched)) {
+            LOGGER.warn("Transform cache held stale bytes for {}; using freshly patched ones", name);
+            cache.put(name, patched);
+        }
         return defineClass(name, bytes, 0, bytes.length, source);
+    }
+
+    private static byte[] read(URL url, String name) throws ClassNotFoundException {
+        try (InputStream in = url.openStream()) {
+            return in.readAllBytes();
+        } catch (IOException e) {
+            throw new ClassNotFoundException(name, e);
+        }
+    }
+
+    /** Whether a cached entry equals a fresh result, where null means "unchanged". */
+    private static boolean matches(TransformCache.Entry cached, byte[] patched) {
+        if (cached instanceof TransformCache.Patched entry) {
+            return patched != null && entry.bytes().duplicate().equals(ByteBuffer.wrap(patched));
+        }
+        return patched == null;
     }
 
     /** The jar or directory a resource URL points into. */

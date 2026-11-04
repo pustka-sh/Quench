@@ -20,7 +20,7 @@ import javax.management.ObjectName;
  * Java agent the harness attaches to every benchmarked game, whichever loader runs it. When
  * the game reaches its marker (title screen or server ready) it records how long the process
  * took and what it used, writes one JSON object to the file named in the agent arguments,
- * and ends the process.
+ * and exits the game normally.
  *
  * <p>Game code calls the static methods here through {@link ProbeTransformer}, by reflection
  * through the system class loader, which loaded this agent.
@@ -108,8 +108,30 @@ public final class Probe {
         } catch (IOException e) {
             e.printStackTrace();
         }
-        // halt, not exit: shutdown hooks would save worlds and options, which isn't startup work
-        Runtime.getRuntime().halt(0);
+        exit();
+    }
+
+    /**
+     * Ends the game the way a player quitting does, so shutdown hooks run: loaders save caches
+     * there, like Quench's transform cache, and the next run should find them. Everything is
+     * already measured, so the shutdown's own time doesn't count.
+     *
+     * <p>The exit runs on its own thread because a shutdown hook may wait for the thread that
+     * called it (the server's waits for the server thread to stop). A watchdog halts the process
+     * if shutting down hangs.
+     */
+    private static void exit() {
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(30_000);
+            } catch (InterruptedException ignored) {
+                // Halting anyway
+            }
+            Runtime.getRuntime().halt(0);
+        }, "probe-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+        new Thread(() -> System.exit(0), "probe-exit").start();
     }
 
     /**

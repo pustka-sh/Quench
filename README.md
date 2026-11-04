@@ -118,6 +118,22 @@ Tongs applies `java-library`, picks the Java toolchain from Mojang's version fil
 3. Changes are made with the JDK's built-in Class-File API, not Mixin or ASM. Each one is logged, and one whose target code has moved logs a warning instead of crashing the game.
 4. They then call Minecraft's own `main` method.
 
+### Transform cache
+
+Patched classes are cached between launches in `.quench/cache/transform/` inside the game directory, so a warm launch defines them straight from the cache without patching again. Classes the patches left unchanged are remembered too.
+- **Cache key:** a hash of the Java version, the game and loader jars, and every patch. Jars are fingerprinted by path, size and modification time, so any change starts a fresh cache.
+- **Storage:** each key has one packed file, memory-mapped so cached bytes stay in the OS page cache rather than on the heap.
+- **Saving:** new entries are saved when the game exits, into a new file renamed into place in one step, so a crash loses only that session's entries.
+- **Cleanup:** only the current key and the one before it are kept.
+
+| System property | What it does |
+| --- | --- |
+| `-Dquench.transformCache=false` | Turns the cache off |
+| `-Dquench.transformCache.fullHash=true` | Fingerprints jars by SHA-256 instead of size and modification time |
+| `-Dquench.transformCache.verify=true` | Patches every class anyway and logs any cached bytes that differ |
+
+With today's four patches, the cache makes no measurable difference to startup. It's there for when mods add many more.
+
 Today Quench makes four changes:
 - It reports the client brand as `quench`.
 - It reports the server brand as `quench`.

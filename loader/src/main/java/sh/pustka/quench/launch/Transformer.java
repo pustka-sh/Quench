@@ -28,8 +28,14 @@ final class Transformer {
                         .cached()));
     }
 
+    /** True if any patch targets the class, so its bytes may differ from the jar's. */
+    boolean targets(String className) {
+        return patches.containsKey(className);
+    }
+
     /**
-     * Applies each patch in its own pass over the previous pass's output. Chaining the transforms
+     * Applies each patch in its own pass over the previous pass's output, returning the input
+     * array itself when nothing changed. Chaining the transforms
      * with {@link ClassTransform#andThen} instead silently dropped patches on different methods
      * of the same class.
      */
