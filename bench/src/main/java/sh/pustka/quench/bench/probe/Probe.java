@@ -15,8 +15,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * took and what it used, writes one JSON object to the file named in the agent arguments,
  * and ends the process.
  *
- * <p>Game code calls the static methods here through {@link ProbeTransformer}. The agent jar
- * is on the system classpath, which every game class loader can reach.
+ * <p>Game code calls the static methods here through {@link ProbeTransformer}, by reflection
+ * through the system class loader, which loaded this agent.
  */
 public final class Probe {
     private static final AtomicBoolean MARKED = new AtomicBoolean();
@@ -38,9 +38,9 @@ public final class Probe {
         mark("title_screen", currentScreen(overlay));
     }
 
-    /** Called from DedicatedServer.initServer with its result, just after "Done" is logged. */
-    public static void serverStarted(boolean started) {
-        if (started) {
+    /** Called from DedicatedServer.initServer with its (boxed) result, just after "Done" is logged. */
+    public static void serverStarted(Object started) {
+        if (Boolean.TRUE.equals(started)) {
             mark("server_ready", null);
         }
     }

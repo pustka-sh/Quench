@@ -53,7 +53,7 @@ The loader's tests run against a small fake game jar built from [`loader/src/fak
 ./gradlew :bench:benchmark -Pbench.acceptEula=true
 ```
 
-This times vanilla Minecraft and Minecraft through Quench (no mods) starting up, as the spec's success metrics define it:
+This times Minecraft starting up three ways, all with no mods: vanilla, through Quench, and through Fabric Loader. It measures what the spec's success metrics define:
 - **Client:** from process start to the title screen, the moment the loading overlay is gone.
 - **Server:** from process start to the "Done" line.
 
@@ -62,12 +62,15 @@ Each profile gets one warm-up run, then 10 measured runs, with the profiles taki
 | Option | Default | What it does |
 | --- | --- | --- |
 | `-Pbench.runs=N` | 10 | Measured runs per profile |
+| `-Pbench.profiles=vanilla,quench` | `vanilla,quench,fabric` | Which launch profiles to compare |
 | `-Pbench.sides=client` | `client,server` | Which sides to benchmark |
 | `-Pbench.acceptEula=true` | off | Writes `eula=true` into the benchmark servers' folders, which accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA). Without it, server benchmarks stop and explain why |
 
 Game windows open and close during client runs, so leave the machine alone while it works.
 
-Every run is launched with exactly the command Tongs would use: `clientLaunchSpec` and `serverLaunchSpec` write it to JSON instead of running it. A small Java agent ([`bench/src/main/java/sh/pustka/quench/bench/probe`](bench/src/main/java/sh/pustka/quench/bench/probe)) records the measurements at the marker and then ends the process. It works the same way whichever loader runs the game, so comparing other loaders only needs another launch profile next to [`bench/vanilla`](bench/vanilla) and [`bench/quench`](bench/quench).
+Every run is launched with exactly the command Tongs would use: `clientLaunchSpec` and `serverLaunchSpec` write it to JSON instead of running it. A small Java agent ([`bench/src/main/java/sh/pustka/quench/bench/probe`](bench/src/main/java/sh/pustka/quench/bench/probe)) records the measurements at the marker and then ends the process. It works the same way whichever loader runs the game, so comparing another loader only needs another launch profile next to [`bench/vanilla`](bench/vanilla) and [`bench/quench`](bench/quench).
+
+The [`bench/fabric`](bench/fabric) profile starts the game the way Fabric's installer sets it up for the official launcher. It uses vanilla's arguments plus the libraries and main classes from Fabric's own launcher profile for that version. Fabric Loader 0.20.1 is pinned so results stay comparable over time.
 
 ## Using Tongs in a mod
 

@@ -25,13 +25,13 @@ val probeJar = tasks.register<Jar>("probeJar") {
     manifest.attributes("Premain-Class" to "sh.pustka.quench.bench.probe.Probe")
 }
 
-val profiles = listOf("vanilla", "quench")
+val profiles = providers.gradleProperty("bench.profiles").getOrElse("vanilla,quench,fabric").split(",").map { it.trim() }
 val sides = providers.gradleProperty("bench.sides").getOrElse("client,server").split(",").map { it.trim() }
 
 tasks.register<JavaExec>("benchmark") {
     group = "verification"
-    description = "Times vanilla Minecraft and Minecraft through Quench starting up. " +
-            "Options: -Pbench.runs=10, -Pbench.sides=client,server, -Pbench.acceptEula=true (needed for the server)."
+    description = "Times Minecraft starting up vanilla, through Quench and through Fabric. Options: -Pbench.runs=10, " +
+            "-Pbench.profiles=vanilla,quench,fabric, -Pbench.sides=client,server, -Pbench.acceptEula=true (needed for the server)."
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "sh.pustka.quench.bench.Harness"
     for (profile in profiles) {

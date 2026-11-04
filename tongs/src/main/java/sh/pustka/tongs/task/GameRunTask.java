@@ -55,7 +55,9 @@ public abstract class GameRunTask extends JavaExec {
         spec.addProperty("side", side());
         spec.addProperty("java", getJavaLauncher().get().getExecutablePath().getAsFile().getAbsolutePath());
         spec.add("jvmArgs", array(getAllJvmArgs()));
-        spec.add("classpath", array(getClasspath().getFiles().stream().map(File::getAbsolutePath).toList()));
+        // A project without sources still lists its classes and resources folders; the JVM skips
+        // missing entries, but a real install never has them and Fabric warns about them
+        spec.add("classpath", array(getClasspath().getFiles().stream().filter(File::exists).map(File::getAbsolutePath).toList()));
         spec.addProperty("mainClass", getMainClass().get());
         spec.add("args", array(getArgs()));
         spec.addProperty("workingDir", getWorkingDir().getAbsolutePath());

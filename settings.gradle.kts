@@ -13,4 +13,4 @@ rootProject.name = "quench"
 include("loader")
 include("example-mod")
 // The startup benchmark: the harness itself, and one launch profile per loader it compares
-include("bench", "bench:vanilla", "bench:quench")
+include("bench", "bench:vanilla", "bench:quench", "bench:fabric")

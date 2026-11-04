@@ -23,6 +23,11 @@ final class Report {
     private static final double MB = 1024 * 1024;
     /** The spec's headline target: title screen in under 20 seconds. */
     private static final double TITLE_SCREEN_TARGET_MS = 20_000;
+    /** Profile and baseline pairs to compare, when both ran. Quench against Fabric is Milestone 2's gate. */
+    private static final List<String[]> COMPARISONS = List.of(
+            new String[] {"quench", "vanilla"},
+            new String[] {"fabric", "vanilla"},
+            new String[] {"quench", "fabric"});
 
     private record Metric(String key, String label, DoubleFunction<String> format) {
     }
@@ -61,21 +66,8 @@ final class Report {
                     .append(values.size()).append(failed > 0 ? " (" + failed + " failed)" : "").append(" |\n");
         }
 
-        md.append("\n## Quench compared with vanilla\n\n");
-        md.append("| Side | Metric | Vanilla | Quench | Difference |\n| --- | --- | --- | --- | --- |\n");
-        for (String side : List.of("client", "server")) {
-            String vanilla = "vanilla-" + side;
-            String quench = "quench-" + side;
-            if (!profiles.containsKey(vanilla) || !profiles.containsKey(quench)) {
-                continue;
-            }
-            for (Metric metric : METRICS) {
-                double v = median(values(results, vanilla, metric.key()));
-                double q = median(values(results, quench, metric.key()));
-                md.append("| ").append(side).append(" | ").append(metric.label()).append(" | ")
-                        .append(format(metric, v)).append(" | ").append(format(metric, q)).append(" | ")
-                        .append(String.format(Locale.ROOT, "%+.1f%%", (q - v) / v * 100)).append(" |\n");
-            }
+        for (String[] comparison : COMPARISONS) {
+            compare(md, profiles, results, comparison[0], comparison[1]);
         }
 
         md.append("\n## Headline target\n\n");
@@ -98,6 +90,38 @@ final class Report {
         Files.writeString(out.resolve("results.json"), json(minecraft, javaVersion, results), StandardCharsets.UTF_8);
         System.out.println();
         System.out.print(md);
+    }
+
+    /**
+     * Writes one "profile compared with baseline" table, for each side both profiles ran.
+     * The difference is the profile's median relative to the baseline's: negative is better.
+     */
+    private static void compare(StringBuilder md, Map<String, LaunchSpec> profiles, List<Run> results, String profile, String baseline) {
+        List<String> sides = new ArrayList<>();
+        for (String side : List.of("client", "server")) {
+            if (profiles.containsKey(profile + "-" + side) && profiles.containsKey(baseline + "-" + side)) {
+                sides.add(side);
+            }
+        }
+        if (sides.isEmpty()) {
+            return;
+        }
+        md.append("\n## ").append(title(profile)).append(" compared with ").append(title(baseline)).append("\n\n");
+        md.append("| Side | Metric | ").append(title(baseline)).append(" | ").append(title(profile))
+                .append(" | Difference |\n| --- | --- | --- | --- | --- |\n");
+        for (String side : sides) {
+            for (Metric metric : METRICS) {
+                double base = median(values(results, baseline + "-" + side, metric.key()));
+                double value = median(values(results, profile + "-" + side, metric.key()));
+                md.append("| ").append(side).append(" | ").append(metric.label()).append(" | ")
+                        .append(format(metric, base)).append(" | ").append(format(metric, value)).append(" | ")
+                        .append(String.format(Locale.ROOT, "%+.1f%%", (value - base) / base * 100)).append(" |\n");
+            }
+        }
+    }
+
+    private static String title(String profile) {
+        return Character.toUpperCase(profile.charAt(0)) + profile.substring(1);
     }
 
     private static List<Double> values(List<Run> results, String profile, String metric) {
