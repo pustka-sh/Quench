@@ -7,6 +7,9 @@ import java.lang.management.MemoryUsage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.management.JMException;
@@ -24,7 +27,10 @@ import javax.management.ObjectName;
  */
 public final class Probe {
     private static final AtomicBoolean MARKED = new AtomicBoolean();
+    /** Milliseconds from process start to each startup phase, in the order they happened. */
+    private static final Map<String, Long> PHASES = Collections.synchronizedMap(new LinkedHashMap<>());
     private static Path output;
+    private static long processStart;
 
     private Probe() {
     }
@@ -34,7 +40,15 @@ public final class Probe {
             throw new IllegalArgumentException("The probe needs an output file: -javaagent:probe.jar=<file>");
         }
         output = Path.of(arguments);
+        processStart = ProcessHandle.current().info().startInstant().map(Instant::toEpochMilli).orElse(-1L);
         instrumentation.addTransformer(new ProbeTransformer());
+    }
+
+    /** Called at points along startup; only the first time each phase is reached counts. */
+    public static void phase(Object name) {
+        if (processStart >= 0) {
+            PHASES.putIfAbsent((String) name, System.currentTimeMillis() - processStart);
+        }
     }
 
     /** Called from LoadingOverlay right after it removes itself, once the screen below is fully visible. */
@@ -55,7 +69,6 @@ public final class Probe {
         }
         // Times and CPU are read before the histogram's GC below, which would otherwise add to them
         long now = System.currentTimeMillis();
-        long processStart = ProcessHandle.current().info().startInstant().map(Instant::toEpochMilli).orElse(-1L);
         long uptime = ManagementFactory.getRuntimeMXBean().getUptime();
         long cpuNanos = ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os
                 ? os.getProcessCpuTime() : -1;
@@ -81,6 +94,7 @@ public final class Probe {
                 + "\"jvmUptimeMs\":" + uptime + ","
                 + "\"cpuTimeMs\":" + (cpuNanos < 0 ? -1 : cpuNanos / 1_000_000) + ","
                 + "\"loadedClasses\":" + classes + ","
+                + "\"phases\":" + phasesJson() + ","
                 + "\"liveHeapBytes\":" + liveBytes(histogram) + ","
                 + "\"heapCommittedBytes\":" + heap.getCommitted() + ","
                 + "\"nonHeapUsedBytes\":" + nonHeap.getUsed() + ","
@@ -107,6 +121,14 @@ public final class Probe {
         Object result = server.invoke(new ObjectName("com.sun.management:type=DiagnosticCommand"), "gcClassHistogram",
                 new Object[] {new String[0]}, new String[] {String[].class.getName()});
         return (String) result;
+    }
+
+    private static String phasesJson() {
+        synchronized (PHASES) {
+            StringBuilder json = new StringBuilder("{");
+            PHASES.forEach((name, ms) -> json.append(json.length() > 1 ? "," : "").append('"').append(name).append("\":").append(ms));
+            return json.append('}').toString();
+        }
     }
 
     /** The bytes on the histogram's closing "Total <instances> <bytes>" line, or -1 if it's missing. */

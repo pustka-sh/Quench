@@ -32,6 +32,21 @@ final class Report {
     private record Metric(String key, String label, DoubleFunction<String> format) {
     }
 
+    /** A stretch of startup that ends at the named phase; {@link #END} is the final marker. */
+    private record Phase(String endsAt, String label) {
+    }
+
+    private static final String END = "end";
+    private static final List<Phase> CLIENT_PHASES = List.of(
+            new Phase("main", "Start → main"),
+            new Phase("reloadStart", "main → reload start"),
+            new Phase("reloadDone", "Resource reload"),
+            new Phase(END, "Fade-out to title"));
+    private static final List<Phase> SERVER_PHASES = List.of(
+            new Phase("main", "Start → main"),
+            new Phase("initServer", "main → initServer"),
+            new Phase(END, "initServer → Done"));
+
     private static final List<Metric> METRICS = List.of(
             new Metric("startToMarkMs", "Start to marker", ms -> String.format(Locale.ROOT, "%.2f s", ms / 1000)),
             new Metric("cpuTimeMs", "CPU time", ms -> String.format(Locale.ROOT, "%.1f s", ms / 1000)),
@@ -42,7 +57,8 @@ final class Report {
     private Report() {
     }
 
-    static void write(Path out, String minecraft, int warmup, int runs, Map<String, LaunchSpec> profiles, List<Run> results) throws IOException {
+    static void write(Path out, String minecraft, int warmup, int runs, boolean onlineServices, Map<String, LaunchSpec> profiles,
+                      List<Run> results) throws IOException {
         String javaVersion = results.stream().filter(Run::succeeded).findFirst()
                 .map(run -> run.values().get("javaVersion").getAsString()).orElse("unknown");
         StringBuilder md = new StringBuilder();
@@ -53,6 +69,10 @@ final class Report {
         md.append("Start to marker is process start to the title screen (client: the loading overlay is gone) "
                 + "or to the \"Done\" line (server). Live heap is what a full GC leaves at the marker, from a class histogram. "
                 + "Figures are medians unless noted.\n\n");
+        md.append(onlineServices
+                ? "Mojang's online services were reachable, so network latency is part of these times.\n\n"
+                : "Mojang's online services were made unreachable, so network lookups fail at once instead of adding seconds at random. "
+                        + "A real player with a real account also waits on the network.\n\n");
 
         md.append("## Start to marker\n\n");
         md.append("| Profile | Median | Min | Max | Runs |\n| --- | --- | --- | --- | --- |\n");
@@ -66,6 +86,9 @@ final class Report {
                     .append(format(time, values.isEmpty() ? Double.NaN : Collections.max(values))).append(" | ")
                     .append(values.size()).append(failed > 0 ? " (" + failed + " failed)" : "").append(" |\n");
         }
+
+        phases(md, profiles, results, "client", CLIENT_PHASES);
+        phases(md, profiles, results, "server", SERVER_PHASES);
 
         for (String[] comparison : COMPARISONS) {
             compare(md, profiles, results, comparison[0], comparison[1]);
@@ -119,6 +142,48 @@ final class Report {
                         .append(String.format(Locale.ROOT, "%+.1f%%", (value - base) / base * 100)).append(" |\n");
             }
         }
+    }
+
+    /**
+     * One row per profile: each stretch of startup as "median (min–max)". A stretch whose range is
+     * wide is where run-to-run variance comes from.
+     */
+    private static void phases(StringBuilder md, Map<String, LaunchSpec> profiles, List<Run> results, String side, List<Phase> phases) {
+        List<String> names = profiles.keySet().stream().filter(p -> p.endsWith("-" + side)).toList();
+        if (names.isEmpty()) {
+            return;
+        }
+        md.append("\n## Startup phases (").append(side).append(")\n\n| Profile |");
+        phases.forEach(phase -> md.append(' ').append(phase.label()).append(" |"));
+        md.append("\n| --- |").append(" --- |".repeat(phases.size())).append('\n');
+        for (String profile : names) {
+            md.append("| ").append(profile).append(" |");
+            for (int i = 0; i < phases.size(); i++) {
+                List<Double> durations = new ArrayList<>();
+                for (Run run : results) {
+                    if (!run.profile().equals(profile) || !run.succeeded()) {
+                        continue;
+                    }
+                    double end = at(run, phases.get(i).endsAt());
+                    double start = i == 0 ? 0 : at(run, phases.get(i - 1).endsAt());
+                    if (!Double.isNaN(start) && !Double.isNaN(end)) {
+                        durations.add(end - start);
+                    }
+                }
+                md.append(durations.isEmpty() ? " n/a |" : String.format(Locale.ROOT, " %.2f s (%.2f–%.2f) |",
+                        median(durations) / 1000, Collections.min(durations) / 1000, Collections.max(durations) / 1000));
+            }
+            md.append('\n');
+        }
+    }
+
+    /** Milliseconds from process start to a phase in one run, or NaN if the probe didn't record it. */
+    private static double at(Run run, String phase) {
+        if (phase.equals(END)) {
+            return run.value("startToMarkMs");
+        }
+        JsonObject recorded = run.values().getAsJsonObject("phases");
+        return recorded != null && recorded.has(phase) ? recorded.get(phase).getAsDouble() : Double.NaN;
     }
 
     private static String title(String profile) {

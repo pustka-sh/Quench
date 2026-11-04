@@ -2,6 +2,8 @@ package sh.pustka.quench.bench;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -21,7 +23,8 @@ import com.google.gson.JsonParser;
  * vanilla, Quench and later other loaders are measured the same way.
  *
  * <p>Usage: {@code Harness --spec <name>=<file> [--spec ...] --probe <jar> --out <dir>
- * [--runs 10] [--warmup 1] [--timeout 300] [--minecraft <version>] [--accept-eula]}
+ * [--runs 10] [--warmup 1] [--timeout 300] [--minecraft <version>] [--accept-eula] [--histograms] [--jvm-arg <arg>]...
+ * [--online-services]}
  */
 public final class Harness {
     private static final String TITLE_SCREEN = "net.minecraft.client.gui.screens.TitleScreen";
@@ -31,13 +34,16 @@ public final class Harness {
     private final Path runsDirectory;
     private final Duration timeout;
     private final boolean histograms;
+    private final List<String> extraJvmArgs;
 
-    private Harness(Map<String, LaunchSpec> profiles, Path probe, Path runsDirectory, Duration timeout, boolean histograms) {
+    private Harness(Map<String, LaunchSpec> profiles, Path probe, Path runsDirectory, Duration timeout, boolean histograms,
+                    List<String> extraJvmArgs) {
         this.profiles = profiles;
         this.probe = probe;
         this.runsDirectory = runsDirectory;
         this.timeout = timeout;
         this.histograms = histograms;
+        this.extraJvmArgs = extraJvmArgs;
     }
 
     public static void main(String[] args) throws Exception {
@@ -50,6 +56,8 @@ public final class Harness {
         String minecraft = "unknown";
         boolean acceptEula = false;
         boolean histograms = false;
+        List<String> extraJvmArgs = new ArrayList<>();
+        boolean onlineServices = false;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--spec" -> {
@@ -64,6 +72,8 @@ public final class Harness {
                 case "--minecraft" -> minecraft = args[++i];
                 case "--accept-eula" -> acceptEula = true;
                 case "--histograms" -> histograms = true;
+                case "--jvm-arg" -> extraJvmArgs.add(args[++i]);
+                case "--online-services" -> onlineServices = true;
                 default -> throw new IllegalArgumentException("Unknown option " + args[i]);
             }
         }
@@ -71,9 +81,16 @@ public final class Harness {
             throw new IllegalArgumentException("Usage: Harness --spec <name>=<file> ... --probe <jar> --out <dir>");
         }
 
+        if (!onlineServices) {
+            // The dev account can't sign in, so its profile lookups only wait on the network: from
+            // tens of ms to over 3 s per run, which swamped every difference between loaders.
+            // Pointing service discovery at a closed port makes them all fail at once instead.
+            extraJvmArgs.addFirst("-Dminecraft.api.discovery.host=http://127.0.0.1:" + closedPort());
+        }
+
         Path runsDirectory = out.resolve("runs");
         Files.createDirectories(runsDirectory);
-        Harness harness = new Harness(profiles, probe, runsDirectory, Duration.ofSeconds(timeoutSeconds), histograms);
+        Harness harness = new Harness(profiles, probe, runsDirectory, Duration.ofSeconds(timeoutSeconds), histograms, extraJvmArgs);
         for (Map.Entry<String, LaunchSpec> profile : profiles.entrySet()) {
             prepare(profile.getKey(), profile.getValue(), acceptEula);
         }
@@ -93,8 +110,15 @@ public final class Harness {
             }
         }
 
-        Report.write(out, minecraft, warmup, runs, profiles, results);
+        Report.write(out, minecraft, warmup, runs, onlineServices, profiles, results);
         System.out.println("Report: " + out.resolve("report.md"));
+    }
+
+    /** A local port nothing listens on: it was just free, so connecting to it is refused straight away. */
+    private static int closedPort() throws IOException {
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            return socket.getLocalPort();
+        }
     }
 
     /** Gets a profile's game directory ready so every run starts from the same state. */
@@ -135,6 +159,8 @@ public final class Harness {
         List<String> command = new ArrayList<>();
         command.add(spec.java());
         command.addAll(spec.jvmArgs());
+        // Diagnostic flags from --jvm-arg, applied to every profile alike
+        command.addAll(extraJvmArgs);
         if (histograms) {
             // The probe always takes a histogram; this also writes it out, as <run>.json.histogram.txt
             command.add("-Dquench.probe.histogram=true");
