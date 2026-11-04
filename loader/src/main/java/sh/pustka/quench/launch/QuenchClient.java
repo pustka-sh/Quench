@@ -6,6 +6,6 @@ public final class QuenchClient {
     }
 
     public static void main(String[] args) throws Throwable {
-        Launch.run("client", "net.minecraft.client.main.Main", GamePatches.client(), args);
+        Launch.main("client", "net.minecraft.client.main.Main", GamePatches.client(), args);
     }
 }

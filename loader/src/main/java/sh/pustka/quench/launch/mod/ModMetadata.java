@@ -1,0 +1,168 @@
+package sh.pustka.quench.launch.mod;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+
+/**
+ * A mod's {@code quench.mod.json}, checked against schema 1 from the spec.
+ *
+ * @param environment  {@code *}, {@code client} or {@code server}: where the mod runs
+ * @param entrypoints  class names per kind: {@code main}, {@code client}, {@code server}
+ * @param depends      mod id to accepted versions; {@code minecraft}, {@code quench} and {@code java} are built in
+ * @param breaks       mod id to versions this mod doesn't work with
+ * @param mixins       Mixin config files, not supported yet
+ * @param source       where the file came from, for messages
+ */
+public record ModMetadata(String id, Version version, String name, String environment, Map<String, List<String>> entrypoints,
+                          Map<String, VersionRange> depends, Map<String, VersionRange> breaks, List<String> mixins, String source) {
+    public static final String FILE = "quench.mod.json";
+    public static final int SCHEMA = 1;
+    private static final Pattern ID = Pattern.compile("[a-z][a-z0-9_-]{1,63}");
+    private static final Set<String> ENVIRONMENTS = Set.of("*", "client", "server");
+    private static final Set<String> ENTRYPOINT_KINDS = Set.of("main", "client", "server");
+    private static final Set<String> KNOWN_FIELDS = Set.of(
+            "schema", "id", "version", "name", "environment", "entrypoints", "listeners", "transformers", "mixins", "depends", "breaks");
+
+    /** True if the mod runs on this side ("client" or "server"). */
+    public boolean runsOn(String side) {
+        return environment.equals("*") || environment.equals(side);
+    }
+
+    /** Parses and checks a {@code quench.mod.json}, reporting every problem it finds, not just the first. */
+    public static ModMetadata parse(String json, String source) throws ModLoadingException {
+        JsonObject root;
+        try {
+            JsonElement parsed = JsonParser.parseString(json);
+            if (!parsed.isJsonObject()) {
+                throw new ModLoadingException(List.of(source + ": " + FILE + " must be a JSON object"));
+            }
+            root = parsed.getAsJsonObject();
+        } catch (JsonParseException e) {
+            throw new ModLoadingException(List.of(source + ": " + FILE + " isn't valid JSON (" + e.getMessage() + ")"));
+        }
+
+        List<String> problems = new ArrayList<>();
+        String where = source + ": " + FILE;
+        int schema = -1;
+        try {
+            if (root.has("schema") && root.get("schema").isJsonPrimitive()) {
+                schema = root.get("schema").getAsInt();
+            }
+        } catch (NumberFormatException e) {
+            // Reported below as a wrong schema
+        }
+        if (schema != SCHEMA) {
+            problems.add(where + " has schema " + (schema < 0 ? "missing" : schema) + ", but this Quench reads schema " + SCHEMA);
+        }
+        String id = string(root, "id", problems, where);
+        if (id != null && !ID.matcher(id).matches()) {
+            problems.add(where + ": \"id\" must be 2 to 64 lowercase letters, digits, - or _, starting with a letter; got \"" + id + "\"");
+        }
+        String versionText = string(root, "version", problems, where);
+        Version version = versionText == null ? null : Version.parse(versionText);
+        if (versionText != null && version == null) {
+            problems.add(where + ": \"version\" \"" + versionText + "\" isn't a version like 1.0.0");
+        }
+        String name = root.has("name") ? string(root, "name", problems, where) : id;
+        String environment = root.has("environment") ? string(root, "environment", problems, where) : "*";
+        if (environment != null && !ENVIRONMENTS.contains(environment)) {
+            problems.add(where + ": \"environment\" must be \"*\", \"client\" or \"server\"; got \"" + environment + "\"");
+        }
+
+        Map<String, List<String>> entrypoints = new LinkedHashMap<>();
+        JsonObject entrypointObject = object(root, "entrypoints", problems, where);
+        if (entrypointObject != null) {
+            for (Map.Entry<String, JsonElement> kind : entrypointObject.entrySet()) {
+                if (!ENTRYPOINT_KINDS.contains(kind.getKey())) {
+                    problems.add(where + ": unknown entrypoint kind \"" + kind.getKey() + "\"; use main, client or server");
+                    continue;
+                }
+                entrypoints.put(kind.getKey(), strings(kind.getValue(), "entrypoints." + kind.getKey(), problems, where));
+            }
+        }
+
+        Map<String, VersionRange> depends = ranges(root, "depends", problems, where);
+        Map<String, VersionRange> breaks = ranges(root, "breaks", problems, where);
+        List<String> mixins = root.has("mixins") ? strings(root.get("mixins"), "mixins", problems, where) : List.of();
+        for (String field : List.of("listeners", "transformers")) {
+            if (root.has(field)) {
+                strings(root.get(field), field, problems, where);
+            }
+        }
+        for (String field : root.keySet()) {
+            if (!KNOWN_FIELDS.contains(field)) {
+                problems.add(where + ": unknown field \"" + field + "\"");
+            }
+        }
+
+        if (!problems.isEmpty()) {
+            throw new ModLoadingException(problems);
+        }
+        return new ModMetadata(id, version, name, environment, Map.copyOf(entrypoints), depends, breaks, mixins, source);
+    }
+
+    private static String string(JsonObject root, String field, List<String> problems, String where) {
+        JsonElement value = root.get(field);
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            problems.add(where + ": \"" + field + "\" " + (value == null ? "is missing" : "must be a string"));
+            return null;
+        }
+        return value.getAsString();
+    }
+
+    private static JsonObject object(JsonObject root, String field, List<String> problems, String where) {
+        JsonElement value = root.get(field);
+        if (value == null) {
+            return null;
+        }
+        if (!value.isJsonObject()) {
+            problems.add(where + ": \"" + field + "\" must be an object");
+            return null;
+        }
+        return value.getAsJsonObject();
+    }
+
+    private static List<String> strings(JsonElement value, String field, List<String> problems, String where) {
+        if (!value.isJsonArray()) {
+            problems.add(where + ": \"" + field + "\" must be a list of strings");
+            return List.of();
+        }
+        List<String> strings = new ArrayList<>();
+        for (JsonElement element : (JsonArray) value) {
+            if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
+                strings.add(element.getAsString());
+            } else {
+                problems.add(where + ": \"" + field + "\" must contain only strings");
+            }
+        }
+        return List.copyOf(strings);
+    }
+
+    private static Map<String, VersionRange> ranges(JsonObject root, String field, List<String> problems, String where) {
+        JsonObject object = object(root, field, problems, where);
+        if (object == null) {
+            return Map.of();
+        }
+        Map<String, VersionRange> ranges = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
+            JsonElement value = entry.getValue();
+            VersionRange range = value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() ? VersionRange.parse(value.getAsString()) : null;
+            if (range == null) {
+                problems.add(where + ": \"" + field + "\" has an unreadable version range for \"" + entry.getKey() + "\": " + value);
+            } else {
+                ranges.put(entry.getKey(), range);
+            }
+        }
+        return ranges;
+    }
+}

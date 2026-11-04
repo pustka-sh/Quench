@@ -24,6 +24,16 @@ val fakeGameJar = tasks.register<Jar>("fakeGameJar") {
     from(fakeGame.output)
 }
 
+// A tiny mod built against Quench's API, for testing discovery and entrypoints
+val fakeMod: SourceSet = sourceSets.create("fakeMod") {
+    compileClasspath += sourceSets.main.get().output
+}
+val fakeModJar = tasks.register<Jar>("fakeModJar") {
+    archiveFileName = "fake-mod.jar"
+    destinationDirectory = layout.buildDirectory.dir("fake-game")
+    from(fakeMod.output)
+}
+
 dependencies {
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -45,8 +55,10 @@ tasks.test {
     workingDir(testRun)
     doFirst { testRun.get().asFile.mkdirs() }
     val jar = fakeGameJar.flatMap { it.archiveFile }
+    val modJar = fakeModJar.flatMap { it.archiveFile }
     inputs.file(jar).withPropertyName("fakeGameJar")
+    inputs.file(modJar).withPropertyName("fakeModJar")
     jvmArgumentProviders.add(CommandLineArgumentProvider {
-        listOf("-Dquench.test.fakeGame=${jar.get().asFile.absolutePath}")
+        listOf("-Dquench.test.fakeGame=${jar.get().asFile.absolutePath}", "-Dquench.test.fakeMod=${modJar.get().asFile.absolutePath}")
     })
 }

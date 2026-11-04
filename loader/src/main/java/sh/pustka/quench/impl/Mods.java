@@ -1,0 +1,105 @@
+package sh.pustka.quench.impl;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import sh.pustka.quench.api.ClientModInitializer;
+import sh.pustka.quench.api.DedicatedServerModInitializer;
+import sh.pustka.quench.api.ModInitializer;
+
+/**
+ * The loaded mods, on the game side of the class loader split, where mod classes can be created.
+ * The launch code hands them over with {@link #init} before Minecraft starts; the patched
+ * {@code Bootstrap.bootStrap()} then calls {@link #onBootstrap()}, which runs every main
+ * entrypoint and then the side's own.
+ */
+public final class Mods {
+    private static final Logger LOGGER = LoggerFactory.getLogger("Quench");
+
+    /** One loaded mod. */
+    public record LoadedMod(String id, String name, String version, Map<String, List<String>> entrypoints) {
+    }
+
+    private static List<LoadedMod> mods = List.of();
+    private static String side = "client";
+    private static boolean initialized;
+
+    private Mods() {
+    }
+
+    /**
+     * Called by the launch code, through reflection and with only JDK types, since it runs in the
+     * other class loader. Each map has "id", "name", "version" and "entrypoints".
+     */
+    @SuppressWarnings("unchecked")
+    public static synchronized void init(String side, List<Map<String, Object>> loaded) {
+        Mods.side = side;
+        List<LoadedMod> list = new ArrayList<>();
+        for (Map<String, Object> mod : loaded) {
+            list.add(new LoadedMod((String) mod.get("id"), (String) mod.get("name"), (String) mod.get("version"),
+                    (Map<String, List<String>>) mod.get("entrypoints")));
+        }
+        mods = List.copyOf(list);
+    }
+
+    public static List<LoadedMod> all() {
+        return mods;
+    }
+
+    /** Runs once Minecraft's bootstrap has finished; later calls do nothing. */
+    public static synchronized void onBootstrap() {
+        if (initialized) {
+            return;
+        }
+        initialized = true;
+        run("main", ModInitializer.class, ModInitializer::onInitialize);
+        if (side.equals("client")) {
+            run("client", ClientModInitializer.class, ClientModInitializer::onInitializeClient);
+        } else {
+            run("server", DedicatedServerModInitializer.class, DedicatedServerModInitializer::onInitializeServer);
+        }
+        if (!mods.isEmpty()) {
+            LOGGER.info("Initialized {} {}", mods.size(), mods.size() == 1 ? "mod" : "mods");
+        }
+    }
+
+    private static <T> void run(String kind, Class<T> type, Consumer<T> call) {
+        for (LoadedMod mod : mods) {
+            for (String className : mod.entrypoints().getOrDefault(kind, List.of())) {
+                T entrypoint;
+                try {
+                    Class<?> loaded = Class.forName(className, true, Mods.class.getClassLoader());
+                    if (!type.isAssignableFrom(loaded)) {
+                        throw new ModEntrypointException(mod.name() + "'s " + kind + " entrypoint " + className
+                                + " doesn't implement " + type.getSimpleName(), null);
+                    }
+                    entrypoint = type.cast(loaded.getDeclaredConstructor().newInstance());
+                } catch (ModEntrypointException e) {
+                    throw e;
+                } catch (ReflectiveOperationException | LinkageError e) {
+                    throw new ModEntrypointException(mod.name() + " (" + mod.id() + ") failed to load its " + kind
+                            + " entrypoint " + className, e);
+                }
+                try {
+                    call.accept(entrypoint);
+                } catch (RuntimeException | LinkageError e) {
+                    // Named here so the crash report says which mod to update or remove
+                    throw new ModEntrypointException(mod.name() + " (" + mod.id() + ") crashed in its " + kind
+                            + " entrypoint " + className, e);
+                }
+            }
+        }
+    }
+
+    /** A mod's entrypoint failed; the message names the mod. */
+    public static final class ModEntrypointException extends RuntimeException {
+        ModEntrypointException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}

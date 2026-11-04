@@ -3,10 +3,12 @@ package sh.pustka.quench.launch;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.JarURLConnection;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.security.CodeSigner;
 import java.security.CodeSource;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.jar.JarFile;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +46,7 @@ final class GameClassLoader extends URLClassLoader {
     private final TransformCache cache;
     private final boolean verifyCache;
     private final Map<String, CodeSource> codeSources = new ConcurrentHashMap<>();
+    private final Set<JarFile> openedJars = ConcurrentHashMap.newKeySet();
 
     GameClassLoader(URL[] urls, ClassLoader parent, List<ClassPatch> patches) {
         this(urls, parent, patches, TransformCache.disabled(), false);
@@ -146,11 +150,30 @@ final class GameClassLoader extends URLClassLoader {
         return defineClass(name, bytes, 0, bytes.length, source);
     }
 
-    private static byte[] read(URL url, String name) throws ClassNotFoundException {
-        try (InputStream in = url.openStream()) {
-            return in.readAllBytes();
+    private byte[] read(URL url, String name) throws ClassNotFoundException {
+        try {
+            URLConnection connection = url.openConnection();
+            try (InputStream in = connection.getInputStream()) {
+                if (connection instanceof JarURLConnection jar) {
+                    // Java shares and caches these jars, so close() has to close them, as URLClassLoader does
+                    openedJars.add(jar.getJarFile());
+                }
+                return in.readAllBytes();
+            }
         } catch (IOException e) {
             throw new ClassNotFoundException(name, e);
+        }
+    }
+
+    @Override
+    public void close() throws IOException {
+        try {
+            super.close();
+        } finally {
+            for (JarFile jar : openedJars) {
+                jar.close();
+            }
+            openedJars.clear();
         }
     }
 

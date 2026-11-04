@@ -122,6 +122,8 @@ public final class TongsPlugin implements Plugin<Project> {
         });
 
         SourceSet main = java.getSourceSets().getByName(SourceSet.MAIN_SOURCE_SET_NAME);
+        // With Quench, the project's own output is the mod being developed
+        Provider<Object> devMod = project.provider(() -> quench.get().getDependencies().isEmpty() ? List.of() : main.getOutput());
         // Each run task has a launch-spec twin configured the same way, which writes the command
         // instead of running it, so benchmarks and IDE run configs launch exactly what Tongs does
         Action<RunClientTask> configureClient = task -> {
@@ -135,6 +137,7 @@ public final class TongsPlugin implements Plugin<Project> {
             task.getNativesDirectory().set(project.getLayout().getBuildDirectory().dir("tongs/natives"));
             task.getUsername().set(tongs.getUsername());
             task.getLauncherVersion().set(pluginVersion());
+            task.getDevModPaths().from(devMod);
             task.setWorkingDir(tongs.getRunDirectory());
         };
         Action<RunServerTask> configureServer = task -> {
@@ -146,6 +149,7 @@ public final class TongsPlugin implements Plugin<Project> {
             // JSON passes; without them Java 25 warns about JNA's native access and Netty's Unsafe use
             task.jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow");
             task.args("nogui");
+            task.getDevModPaths().from(devMod);
             task.setWorkingDir(tongs.getServerRunDirectory());
         };
 

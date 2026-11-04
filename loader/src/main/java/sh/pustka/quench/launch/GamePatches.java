@@ -5,15 +5,19 @@ import static java.lang.constant.ConstantDescs.CD_String;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeTransform;
+import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.util.List;
 
 /** The vanilla changes Quench makes on its own, before any mod loads. */
 final class GamePatches {
     private static final ClassDesc BRANDING = ClassDesc.of("sh.pustka.quench.impl.client.Branding");
+    private static final ClassDesc MODS = ClassDesc.of("sh.pustka.quench.impl.Mods");
     private static final String GUI = "net/minecraft/client/gui/GuiGraphicsExtractor";
     private static final String TEXT = "(Lnet/minecraft/client/gui/Font;Ljava/lang/String;III)V";
 
@@ -22,11 +26,27 @@ final class GamePatches {
 
     /** The client also runs an integrated server for singleplayer, so it gets the server's patches too. */
     static List<ClassPatch> client() {
-        return List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen());
+        return List.of(modEntrypoints(), clientBrand(), serverBrand(), windowTitle(), titleScreen());
     }
 
     static List<ClassPatch> server() {
-        return List.of(serverBrand());
+        return List.of(modEntrypoints(), serverBrand());
+    }
+
+    /**
+     * Runs mod entrypoints when {@code Bootstrap.bootStrap()} returns. Both mains call it early,
+     * before the window opens or the server starts, and Minecraft's built-in registries exist once
+     * it has run.
+     */
+    private static ClassPatch modEntrypoints() {
+        return new ClassPatch("net.minecraft.server.Bootstrap", "run mod entrypoints after Minecraft's bootstrap",
+                applied -> inMethod("bootStrap", "()V", (code, element) -> {
+                    if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.RETURN) {
+                        code.invokestatic(MODS, "onBootstrap", MethodTypeDesc.of(ConstantDescs.CD_void));
+                        applied.run();
+                    }
+                    code.with(element);
+                }));
     }
 
     /**

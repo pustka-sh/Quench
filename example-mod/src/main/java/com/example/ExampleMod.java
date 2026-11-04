@@ -1,16 +1,18 @@
 package com.example;
 
 import net.minecraft.SharedConstants;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-/**
- * Stand-in until the Quench loader can call mod entrypoints. It compiles against vanilla
- * class names directly, which works because 26.x ships unobfuscated.
- */
-public final class ExampleMod {
-    private ExampleMod() {
-    }
+import sh.pustka.quench.api.ModInitializer;
 
-    public static String minecraftVersion() {
-        return SharedConstants.getCurrentVersion().name();
+/** Runs on both the client and the server, once Minecraft's bootstrap has finished. */
+public final class ExampleMod implements ModInitializer {
+    public static final Logger LOGGER = LoggerFactory.getLogger("Example Mod");
+
+    @Override
+    public void onInitialize() {
+        // Vanilla classes are unobfuscated in 26.x, so mods can use them by their real names
+        LOGGER.info("Hello from Example Mod on Minecraft {}!", SharedConstants.getCurrentVersion().name());
     }
 }

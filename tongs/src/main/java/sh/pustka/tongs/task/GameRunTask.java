@@ -7,9 +7,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import java.util.stream.Collectors;
+
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.JavaExec;
@@ -27,6 +30,13 @@ public abstract class GameRunTask extends JavaExec {
     @Internal
     public abstract RegularFileProperty getLaunchSpecFile();
 
+    /**
+     * The project's own classes and resources folders, passed to Quench as the mod being developed.
+     * Left empty when the game runs without Quench.
+     */
+    @Internal
+    public abstract ConfigurableFileCollection getDevModPaths();
+
     /** "client" or "server", recorded in the launch spec. */
     @Internal
     protected abstract String side();
@@ -41,6 +51,11 @@ public abstract class GameRunTask extends JavaExec {
             Files.createDirectories(getWorkingDir().toPath());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        }
+        String devMod = getDevModPaths().getFiles().stream().filter(File::exists).map(File::getAbsolutePath)
+                .collect(Collectors.joining(File.pathSeparator));
+        if (!devMod.isEmpty()) {
+            jvmArgs("-Dquench.devMod=" + devMod);
         }
         prepareLaunch();
         if (getLaunchSpecFile().isPresent()) {

@@ -6,7 +6,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 
-> **Status: early development.** The client and the dedicated server both start through Quench, and the client shows Quench's branding. Mods can't be loaded yet.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load and their entrypoints run, but there's no Mixin support or mod API yet beyond entrypoints.
 
 ## What's here
 
@@ -112,10 +112,53 @@ Tongs applies `java-library`, picks the Java toolchain from Mojang's version fil
 | `downloadAssets` | Downloads textures, sounds and language files (`runClient` depends on it) |
 | `clientLaunchSpec`, `serverLaunchSpec` | Write the exact command `runClient` or `runServer` would run to `build/tongs/launch/`, without starting the game |
 
+## Writing a mod
+
+A mod is a jar with a `quench.mod.json` at its root. [`example-mod`](example-mod) is a working one:
+
+```json
+{
+  "schema": 1,
+  "id": "examplemod",
+  "version": "1.0.0",
+  "name": "Example Mod",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.example.ExampleMod"],
+    "client": ["com.example.ExampleClient"]
+  },
+  "depends": {
+    "quench": "0.1.x",
+    "minecraft": "26.3.x"
+  }
+}
+```
+
+- **`id`:** 2 to 64 lowercase letters, digits, `-` or `_`, starting with a letter.
+- **`environment`:** `*`, `client` or `server`. A mod for the other side is skipped, not reported.
+- **`entrypoints`:** classes implementing `sh.pustka.quench.api.ModInitializer` (`main`, both sides), `ClientModInitializer` (`client`) or `DedicatedServerModInitializer` (`server`).
+  - They run once Minecraft's bootstrap has finished, before the window opens or the server starts.
+  - All `main` entrypoints run first, then the side's own.
+  - If one throws, the crash names the mod and the class.
+- **`depends` and `breaks`:** map mod ids to versions. Besides mod ids, `minecraft`, `quench` and `java` are built in.
+  - Ranges can be exact (`1.4.2`), wildcards (`26.3.x`, `1.x`, `*`), comparisons (`>=0.1.0`), `^1.2.0` (same major version) or `~1.2.0` (same minor version).
+  - Constraints separated by spaces must all hold, and `||` separates alternatives.
+  - Comparisons rank pre-releases below their release, so `0.1.0-SNAPSHOT` doesn't meet `>=0.1.0`, but wildcards include them.
+
+Players put mod jars in the game directory's `mods` folder. If any mod's dependencies aren't met, Quench lists every problem at once in plain language and exits without starting the game:
+
+```
+Quench can't start because of 2 problems with your mods:
+  - Example Mod needs Minecraft 26.1.x; you have 26.3
+  - Example Mod needs the mod "fabric-api", which isn't installed
+```
+
+During development, `runClient` and `runServer` load the project being built as a mod; Tongs passes its classes and resources folders to Quench.
+
 ## How Quench boots the game
 
 1. `sh.pustka.quench.launch.QuenchClient` and `QuenchServer` replace vanilla's client and server main classes.
-2. They load Minecraft through Quench's own class loader, so each game class can be changed as it loads.
+2. They find the mods and check their dependencies, then load Minecraft and the mods through Quench's own class loader, so each game class can be changed as it loads.
 3. Changes are made with the JDK's built-in Class-File API, not Mixin or ASM. Each one is logged, and one whose target code has moved logs a warning instead of crashing the game.
 4. They then call Minecraft's own `main` method.
 
@@ -133,13 +176,14 @@ Patched classes are cached between launches in `.quench/cache/transform/` inside
 | `-Dquench.transformCache.fullHash=true` | Fingerprints jars by SHA-256 instead of size and modification time |
 | `-Dquench.transformCache.verify=true` | Patches every class anyway and logs any cached bytes that differ |
 
-With today's four patches, the cache makes no measurable difference to startup. It's there for when mods add many more.
+With today's handful of patches, the cache makes no measurable difference to startup. It's there for when mods add many more.
 
-Today Quench makes four changes:
+Today Quench makes five changes:
+- It runs mod entrypoints after Minecraft's bootstrap.
 - It reports the client brand as `quench`.
 - It reports the server brand as `quench`.
 - It adds its version to the window title.
-- It adds a line to the title screen.
+- It adds a line to the title screen, with the number of mods loaded.
 
 ## Legal
 

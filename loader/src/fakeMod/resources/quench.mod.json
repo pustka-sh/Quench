@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "fakemod",
+  "version": "1.0.0",
+  "name": "Fake Mod",
+  "entrypoints": {
+    "main": ["com.example.fakemod.FakeMod"],
+    "client": ["com.example.fakemod.FakeClient"]
+  },
+  "depends": {
+    "minecraft": "1.0.x",
+    "java": ">=25"
+  }
+}

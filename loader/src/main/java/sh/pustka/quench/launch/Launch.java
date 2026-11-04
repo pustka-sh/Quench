@@ -1,20 +1,38 @@
 package sh.pustka.quench.launch;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.net.MalformedURLException;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
+import com.google.gson.JsonParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import sh.pustka.quench.launch.mod.ModCandidate;
+import sh.pustka.quench.launch.mod.ModDiscovery;
+import sh.pustka.quench.launch.mod.ModLoadingException;
+import sh.pustka.quench.launch.mod.ModResolver;
+import sh.pustka.quench.launch.mod.Version;
+
 /**
- * The launch path the client and server entries share: load the game through
- * {@link GameClassLoader} so its classes can be patched, then hand over to Minecraft's own
- * main method.
+ * The launch path the client and server entries share: find and check the mods, load the game
+ * and mods through {@link GameClassLoader} so classes can be patched, hand the mod list to the
+ * game side, then hand over to Minecraft's own main method.
  *
  * <p>System properties: {@code quench.transformCache=false} turns the transform cache off,
  * {@code quench.transformCache.fullHash=true} fingerprints jars by their SHA-256 instead of
@@ -27,8 +45,14 @@ final class Launch {
     private Launch() {
     }
 
-    static void run(String side, String minecraftMain, List<ClassPatch> patches, String[] args) throws Throwable {
-        run(side, minecraftMain, patches, args, ClassLoader.getSystemClassLoader());
+    /** Runs the game, or logs what's wrong with the mods and exits without starting it. */
+    static void main(String side, String minecraftMain, List<ClassPatch> patches, String[] args) throws Throwable {
+        try {
+            run(side, minecraftMain, patches, args, ClassLoader.getSystemClassLoader());
+        } catch (ModLoadingException e) {
+            LOGGER.error(e.getMessage());
+            System.exit(1);
+        }
     }
 
     /** @param classpath where to look for the game jar; tests pass one holding a fake game */
@@ -40,17 +64,90 @@ final class Launch {
 
         URL game = locate(minecraftMain, classpath);
         URL loader = Launch.class.getProtectionDomain().getCodeSource().getLocation();
-        TransformCache cache = openCache(List.of(game, loader), patches, gameDirectory(args));
-        GameClassLoader classLoader = new GameClassLoader(new URL[] {game, loader}, Launch.class.getClassLoader(), patches,
+        Path gameDirectory = gameDirectory(args);
+        List<ModCandidate> mods = findMods(side, game, gameDirectory);
+
+        List<URL> urls = new ArrayList<>(List.of(game, loader));
+        for (ModCandidate mod : mods) {
+            for (Path path : mod.paths()) {
+                urls.add(toUrl(path));
+            }
+        }
+        // The cache key covers every mod too, so adding, removing or updating one starts a fresh cache
+        TransformCache cache = openCache(urls, patches, gameDirectory);
+        GameClassLoader classLoader = new GameClassLoader(urls.toArray(URL[]::new), Launch.class.getClassLoader(), patches,
                 cache, Boolean.getBoolean("quench.transformCache.verify"));
         Thread.currentThread().setContextClassLoader(classLoader);
+        handOver(classLoader, side, mods);
 
         MethodHandle main = MethodHandles.publicLookup().findStatic(
                 classLoader.loadClass(minecraftMain), "main", MethodType.methodType(void.class, String[].class));
         main.invokeExact(args);
     }
 
-    /** Opens the cache for this exact game, loader and set of patches, and saves it when the game exits. */
+    private static List<ModCandidate> findMods(String side, URL game, Path gameDirectory) throws ModLoadingException {
+        List<ModCandidate> found = ModDiscovery.discover(gameDirectory, System.getProperty(ModDiscovery.DEV_MOD_PROPERTY));
+        List<ModResolver.BuiltIn> builtIns = List.of(
+                new ModResolver.BuiltIn("minecraft", "Minecraft", minecraftVersion(game)),
+                new ModResolver.BuiltIn("quench", "Quench", Version.parse(System.getProperty("quench.version"))),
+                new ModResolver.BuiltIn("java", "Java", Version.parse(String.valueOf(Runtime.version().feature()))));
+        List<ModCandidate> mods = ModResolver.resolve(found, builtIns, side);
+
+        if (!mods.isEmpty()) {
+            StringBuilder list = new StringBuilder();
+            for (ModCandidate mod : mods) {
+                list.append(list.isEmpty() ? "" : ", ").append(mod.metadata().id()).append(' ').append(mod.metadata().version());
+                if (!mod.metadata().mixins().isEmpty()) {
+                    LOGGER.warn("{} lists Mixin configs, but Quench can't apply Mixins yet; they're ignored", mod.metadata().name());
+                }
+            }
+            LOGGER.info("Loading {} {}: {}", mods.size(), mods.size() == 1 ? "mod" : "mods", list);
+        }
+        return mods;
+    }
+
+    /** Gives the mod list to the game side's Mods class, using only JDK types since it lives in another class loader. */
+    private static void handOver(GameClassLoader classLoader, String side, List<ModCandidate> mods) throws ReflectiveOperationException {
+        List<Map<String, Object>> data = new ArrayList<>();
+        for (ModCandidate mod : mods) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("id", mod.metadata().id());
+            entry.put("name", mod.metadata().name());
+            entry.put("version", mod.metadata().version().toString());
+            entry.put("entrypoints", mod.metadata().entrypoints());
+            data.add(entry);
+        }
+        classLoader.loadClass("sh.pustka.quench.impl.Mods").getMethod("init", String.class, List.class).invoke(null, side, data);
+    }
+
+    /** The version in the game jar's version.json, or null if it has none. */
+    private static Version minecraftVersion(URL game) {
+        Path path = toPath(game);
+        try {
+            String json;
+            if (Files.isDirectory(path)) {
+                Path file = path.resolve("version.json");
+                json = Files.isRegularFile(file) ? Files.readString(file) : null;
+            } else {
+                try (ZipFile zip = new ZipFile(path.toFile())) {
+                    ZipEntry entry = zip.getEntry("version.json");
+                    if (entry == null) {
+                        json = null;
+                    } else {
+                        try (InputStream in = zip.getInputStream(entry)) {
+                            json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                        }
+                    }
+                }
+            }
+            return json == null ? null : Version.parse(JsonParser.parseString(json).getAsJsonObject().get("id").getAsString());
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Couldn't read Minecraft's version from {}", path, e);
+            return null;
+        }
+    }
+
+    /** Opens the cache for this exact game, loader, mods and set of patches, and saves it when the game exits. */
     static TransformCache openCache(List<URL> sources, List<ClassPatch> patches, Path gameDirectory) {
         if ("false".equalsIgnoreCase(System.getProperty("quench.transformCache"))) {
             LOGGER.info("Transform cache is off");
@@ -83,6 +180,14 @@ final class Launch {
             return Path.of(url.toURI());
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException("Not a file: " + url, e);
+        }
+    }
+
+    private static URL toUrl(Path path) {
+        try {
+            return path.toUri().toURL();
+        } catch (MalformedURLException e) {
+            throw new UncheckedIOException(e);
         }
     }
 

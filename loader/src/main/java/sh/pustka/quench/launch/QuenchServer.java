@@ -9,6 +9,6 @@ public final class QuenchServer {
     }
 
     public static void main(String[] args) throws Throwable {
-        Launch.run("server", "net.minecraft.server.Main", GamePatches.server(), args);
+        Launch.main("server", "net.minecraft.server.Main", GamePatches.server(), args);
     }
 }
