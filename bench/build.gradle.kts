@@ -53,6 +53,7 @@ tasks.register<JavaExec>("benchmark") {
     // Extra JVM flags for every run, separated by spaces, e.g. -Pbench.jvmArgs=-Dlog4j2.configurationFile=debug.xml
     val extraJvmArgs = providers.gradleProperty("bench.jvmArgs").map { it.trim().split(Regex("\\s+")).filter(String::isNotEmpty) }.orElse(emptyList())
     val onlineServices = providers.gradleProperty("bench.onlineServices").map { it.toBoolean() }.orElse(false)
+    val cold = providers.gradleProperty("bench.cold").map { it.toBoolean() }.orElse(false)
     argumentProviders.add(CommandLineArgumentProvider {
         buildList {
             specs.forEach { add("--spec"); add(it) }
@@ -64,6 +65,7 @@ tasks.register<JavaExec>("benchmark") {
             if (histograms.get()) add("--histograms")
             extraJvmArgs.get().forEach { add("--jvm-arg"); add(it) }
             if (onlineServices.get()) add("--online-services")
+            if (cold.get()) add("--cold")
         }
     })
 }

@@ -57,18 +57,21 @@ final class Report {
     private Report() {
     }
 
-    static void write(Path out, String minecraft, int warmup, int runs, boolean onlineServices, Map<String, LaunchSpec> profiles,
-                      List<Run> results) throws IOException {
+    static void write(Path out, String minecraft, int warmup, int runs, boolean onlineServices, boolean cold,
+                      Map<String, LaunchSpec> profiles, List<Run> results) throws IOException {
         String javaVersion = results.stream().filter(Run::succeeded).findFirst()
                 .map(run -> run.values().get("javaVersion").getAsString()).orElse("unknown");
         StringBuilder md = new StringBuilder();
         md.append("# Quench startup benchmark\n\n");
-        md.append(String.format(Locale.ROOT, "Minecraft %s · %d measured runs per profile after %d warm-up · %s%n%n",
-                minecraft, runs, warmup, LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))));
+        md.append(String.format(Locale.ROOT, "Minecraft %s · %s start · %d measured runs per profile after %d warm-up · %s%n%n",
+                minecraft, cold ? "cold" : "warm", runs, warmup, LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))));
         md.append("Machine: ").append(Machine.describe()).append(" · Java ").append(javaVersion).append("\n\n");
         md.append("Start to marker is process start to the title screen (client: the loading overlay is gone) "
                 + "or to the \"Done\" line (server). Live heap is what a full GC leaves at the marker, from a class histogram. "
                 + "Figures are medians unless noted.\n\n");
+        md.append(cold
+                ? "Cold start: every loader's caches (.quench, .fabric) were deleted before each run. The OS file cache stays warm.\n\n"
+                : "Warm start: each loader keeps its caches from earlier runs.\n\n");
         md.append(onlineServices
                 ? "Mojang's online services were reachable, so network latency is part of these times.\n\n"
                 : "Mojang's online services were made unreachable, so network lookups fail at once instead of adding seconds at random. "

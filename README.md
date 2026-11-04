@@ -72,6 +72,7 @@ Mojang's online services are made unreachable during runs. The dev account can't
 | `-Pbench.profiles=vanilla,quench` | `vanilla,quench,fabric` | Which launch profiles to compare |
 | `-Pbench.sides=client` | `client,server` | Which sides to benchmark |
 | `-Pbench.histograms=true` | off | Also writes each run's full class histogram next to its result, for finding what takes up the heap |
+| `-Pbench.cold=true` | off | Cold start: deletes every loader's caches in the game directories (`.quench`, `.fabric`) before each run. The OS file cache stays warm |
 | `-Pbench.onlineServices=true` | off | Lets the game reach Mojang's online services, so network latency is included |
 | `-Pbench.jvmArgs="-Dx=y ..."` | none | Extra JVM flags for every run, separated by spaces, for diagnostics |
 | `-Pbench.acceptEula=true` | off | Writes `eula=true` into the benchmark servers' folders, which accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA). Without it, server benchmarks stop and explain why |

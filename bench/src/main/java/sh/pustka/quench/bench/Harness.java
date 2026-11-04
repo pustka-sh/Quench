@@ -8,10 +8,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -24,10 +26,12 @@ import com.google.gson.JsonParser;
  *
  * <p>Usage: {@code Harness --spec <name>=<file> [--spec ...] --probe <jar> --out <dir>
  * [--runs 10] [--warmup 1] [--timeout 300] [--minecraft <version>] [--accept-eula] [--histograms] [--jvm-arg <arg>]...
- * [--online-services]}
+ * [--online-services] [--cold]}
  */
 public final class Harness {
     private static final String TITLE_SCREEN = "net.minecraft.client.gui.screens.TitleScreen";
+    /** Where each loader keeps its caches inside the game directory; cold runs delete them all. */
+    private static final List<String> LOADER_CACHES = List.of(".quench", ".fabric");
 
     private final Map<String, LaunchSpec> profiles;
     private final Path probe;
@@ -35,15 +39,17 @@ public final class Harness {
     private final Duration timeout;
     private final boolean histograms;
     private final List<String> extraJvmArgs;
+    private final boolean cold;
 
     private Harness(Map<String, LaunchSpec> profiles, Path probe, Path runsDirectory, Duration timeout, boolean histograms,
-                    List<String> extraJvmArgs) {
+                    List<String> extraJvmArgs, boolean cold) {
         this.profiles = profiles;
         this.probe = probe;
         this.runsDirectory = runsDirectory;
         this.timeout = timeout;
         this.histograms = histograms;
         this.extraJvmArgs = extraJvmArgs;
+        this.cold = cold;
     }
 
     public static void main(String[] args) throws Exception {
@@ -58,6 +64,7 @@ public final class Harness {
         boolean histograms = false;
         List<String> extraJvmArgs = new ArrayList<>();
         boolean onlineServices = false;
+        boolean cold = false;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--spec" -> {
@@ -74,6 +81,7 @@ public final class Harness {
                 case "--histograms" -> histograms = true;
                 case "--jvm-arg" -> extraJvmArgs.add(args[++i]);
                 case "--online-services" -> onlineServices = true;
+                case "--cold" -> cold = true;
                 default -> throw new IllegalArgumentException("Unknown option " + args[i]);
             }
         }
@@ -90,12 +98,13 @@ public final class Harness {
 
         Path runsDirectory = out.resolve("runs");
         Files.createDirectories(runsDirectory);
-        Harness harness = new Harness(profiles, probe, runsDirectory, Duration.ofSeconds(timeoutSeconds), histograms, extraJvmArgs);
+        Harness harness = new Harness(profiles, probe, runsDirectory, Duration.ofSeconds(timeoutSeconds), histograms, extraJvmArgs, cold);
         for (Map.Entry<String, LaunchSpec> profile : profiles.entrySet()) {
             prepare(profile.getKey(), profile.getValue(), acceptEula);
         }
 
-        System.out.printf("Benchmarking %s: %d warm-up and %d measured runs each%n", String.join(", ", profiles.keySet()), warmup, runs);
+        System.out.printf("Benchmarking %s: %d warm-up and %d measured runs each, %s%n", String.join(", ", profiles.keySet()), warmup, runs,
+                cold ? "cold (loader caches deleted before every run)" : "warm (loader caches kept)");
         // Warm-up runs fill the OS file cache and create the server worlds; they aren't measured
         for (int i = 1; i <= warmup; i++) {
             for (String profile : profiles.keySet()) {
@@ -110,8 +119,20 @@ public final class Harness {
             }
         }
 
-        Report.write(out, minecraft, warmup, runs, onlineServices, profiles, results);
+        Report.write(out, minecraft, warmup, runs, onlineServices, cold, profiles, results);
         System.out.println("Report: " + out.resolve("report.md"));
+    }
+
+    /** Deletes a directory and everything in it, if it exists. The previous run's game has exited, so nothing holds it open. */
+    private static void deleteTree(Path directory) throws IOException {
+        if (!Files.exists(directory)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(directory)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(path);
+            }
+        }
     }
 
     /** A local port nothing listens on: it was just free, so connecting to it is refused straight away. */
@@ -155,6 +176,11 @@ public final class Harness {
         Path result = runsDirectory.resolve(label + ".json");
         Path log = runsDirectory.resolve(label + ".log");
         Files.deleteIfExists(result);
+        if (cold) {
+            for (String cache : LOADER_CACHES) {
+                deleteTree(Path.of(spec.workingDir()).resolve(cache));
+            }
+        }
 
         List<String> command = new ArrayList<>();
         command.add(spec.java());
