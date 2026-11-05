@@ -8,6 +8,7 @@ import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeTransform;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.ConstantInstruction;
+import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.constant.ClassDesc;
@@ -22,6 +23,7 @@ final class GamePatches {
     private static final ClassDesc BRANDING = ClassDesc.of("sh.pustka.quench.impl.client.Branding");
     private static final ClassDesc MODS = ClassDesc.of("sh.pustka.quench.impl.Mods");
     private static final ClassDesc ANNEAL = ClassDesc.of("sh.pustka.quench.impl.anneal.Anneal");
+    private static final ClassDesc ITEM_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.ItemPlaceholders");
     private static final String GUI = "net/minecraft/client/gui/GuiGraphicsExtractor";
     private static final String TEXT = "(Lnet/minecraft/client/gui/Font;Ljava/lang/String;III)V";
 
@@ -45,7 +47,11 @@ final class GamePatches {
 
     /** Anneal's hooks, unless {@code -Dquench.anneal=false} turns it off and leaves vanilla's behavior. */
     private static List<ClassPatch> anneal() {
-        return "false".equalsIgnoreCase(System.getProperty("quench.anneal")) ? List.of() : List.of(annealChunks(), annealBackups());
+        if ("false".equalsIgnoreCase(System.getProperty("quench.anneal"))) {
+            return List.of();
+        }
+        return List.of(annealChunks(), annealBackups(),
+                annealItems("net.minecraft.world.item.ItemStack"), annealItems("net.minecraft.world.item.ItemStackTemplate"));
     }
 
     /**
@@ -105,6 +111,26 @@ final class GamePatches {
                     code.invokestatic(ANNEAL, "beforeWorldLoads", MethodTypeDesc.of(ConstantDescs.CD_void, server, storage));
                     applied.run();
                 })));
+    }
+
+    /**
+     * Passes the codec a class reads saved item stacks with through Anneal as the class sets it up,
+     * so items from removed mods become placeholders. {@code ItemStack}'s reads containers,
+     * inventories and item entities; {@code ItemStackTemplate}'s reads items inside other items,
+     * such as a shulker box's contents. Everything built from the codec afterwards gets the wrapped one.
+     */
+    private static ClassPatch annealItems(String className) {
+        String owner = className.replace('.', '/');
+        ClassDesc mapCodec = ClassDesc.of("com.mojang.serialization.MapCodec");
+        return new ClassPatch(className, "keep items from removed mods as placeholders",
+                applied -> inMethod("<clinit>", "()V", (code, element) -> {
+                    if (element instanceof FieldInstruction field && field.opcode() == Opcode.PUTSTATIC
+                            && field.owner().asInternalName().equals(owner) && field.name().equalsString("MAP_CODEC")) {
+                        code.invokestatic(ITEM_PLACEHOLDERS, "wrap", MethodTypeDesc.of(mapCodec, mapCodec));
+                        applied.run();
+                    }
+                    code.with(element);
+                }));
     }
 
     /** Adds code at the start of a method and leaves the rest as it is. */
