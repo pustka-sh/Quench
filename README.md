@@ -6,7 +6,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run and their Mixins apply, but there's no mod API yet beyond entrypoints.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks and items. Removing a mod keeps its blocks as placeholders, and worlds are backed up when their mods change. There's no mod API yet beyond entrypoints, and mods' textures and models aren't loaded yet.
 
 ## What's here
 
@@ -137,8 +137,8 @@ A mod is a jar with a `quench.mod.json` at its root. [`example-mod`](example-mod
 - **`id`:** 2 to 64 lowercase letters, digits, `-` or `_`, starting with a letter.
 - **`environment`:** `*`, `client` or `server`. A mod for the other side is skipped, not reported.
 - **`entrypoints`:** classes implementing `sh.pustka.quench.api.ModInitializer` (`main`, both sides), `ClientModInitializer` (`client`) or `DedicatedServerModInitializer` (`server`).
-  - They run once Minecraft's bootstrap has finished, before the window opens or the server starts.
-  - All `main` entrypoints run first, then the side's own.
+  - `main` entrypoints run during Minecraft's bootstrap, once vanilla's own content is registered and before the built-in registries freeze, so they can register blocks and items.
+  - The side's own entrypoints run once the bootstrap has finished, before the window opens or the server starts.
   - If one throws, the crash names the mod and the class.
 - **`depends` and `breaks`:** map mod ids to versions. Besides mod ids, `minecraft`, `quench` and `java` are built in.
   - Ranges can be exact (`1.4.2`), wildcards (`26.3.x`, `1.x`, `*`), comparisons (`>=0.1.0`), `^1.2.0` (same major version) or `~1.2.0` (same minor version).
@@ -154,6 +154,22 @@ Quench can't start because of 2 problems with your mods:
 ```
 
 During development, `runClient` and `runServer` load the project being built as a mod; Tongs passes its classes and resources folders to Quench.
+
+### Blocks and items
+
+Mods register content from their `main` entrypoint with vanilla's own registries. The example mod adds a block and its item:
+
+```java
+ResourceKey<Block> blockKey = ResourceKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath("examplemod", "ruby_block"));
+Block rubyBlock = Registry.register(BuiltInRegistries.BLOCK, blockKey,
+        new Block(BlockBehaviour.Properties.of().setId(blockKey).strength(3.0F, 6.0F)));
+ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, blockKey.identifier());
+BlockItem item = Registry.register(BuiltInRegistries.ITEM, itemKey,
+        new BlockItem(rubyBlock, new Item.Properties().setId(itemKey).useBlockDescriptionPrefix()));
+item.registerBlocks(Item.BY_BLOCK, item);
+```
+
+Quench doesn't load mods' assets yet, so on the client such a block draws as Minecraft's missing-model block, and its name shows as a translation key.
 
 ### Mixins
 
@@ -183,6 +199,23 @@ The config is a standard Mixin config. Classes under `client` or `server` apply 
 
 The spec's [Mod API design](Minecraft%20Loader%20Spec.md#mod-api-design) explains why mods that use Mixins count as tied to one Minecraft version.
 
+## World safety: Anneal
+
+Without a loader's help, removing a mod destroys its blocks: the next time their chunks load, Minecraft turns them into air and drops their block entities. Anneal, Quench's world safety, prevents that:
+- **Placeholders:** as a chunk loads, each block whose mod isn't installed becomes a `quench:placeholder` block. Its block entity keeps the original block state and the original block entity's data, such as a modded chest's items.
+  - Placeholders can't be broken in survival, pushed by pistons or blown up, and drop nothing.
+  - Quench doesn't load assets yet, so the client draws them as the missing-model block.
+- **Restore on reinstall:** when the mod is back, placeholders turn back into the original blocks, block entities and all.
+- **Backups:** before a world opens with a different mod list than last time, Quench zips it and says what changed, such as "1 mod removed".
+  - **Where:** on the client, backups go in vanilla's `backups` folder with a toast; on a dedicated server, in `backups` inside the server folder, with a log line.
+  - **The list:** each world's mod list lives in `quench/mods.json` inside the world. A world opened through Quench for the first time counts as having had no mods, so it's backed up once.
+  - **Pruning:** each world keeps its 5 newest Anneal backups. A backup never leaves less than 256 MB of free disk space; to fit one, the world's oldest backups are deleted first, and if that's not enough, it's skipped with a warning. Minecraft's own "Make Backup" zips are never touched.
+- **Vanilla blocks:** Anneal works on chunk data before Minecraft reads it, and only for blocks outside the `minecraft` namespace. A chunk with no blocks from missing mods loads exactly as vanilla would load it. A changed chunk has its light and heightmaps recomputed.
+
+`-Dquench.anneal=false` turns all of this off and patches none of it in. Placeholders already in a world are then unknown blocks too, and load as air.
+
+Not done yet: items and entities from removed mods, and the command that lists what a removed mod left behind and deletes it on purpose.
+
 ## How Quench boots the game
 
 1. `sh.pustka.quench.launch.QuenchClient` and `QuenchServer` replace vanilla's client and server main classes.
@@ -206,8 +239,11 @@ Patched classes are cached between launches in `.quench/cache/transform/` inside
 
 With today's handful of patches, the cache makes no measurable difference to startup. It's there for when mods add many more.
 
-Today Quench makes five changes:
-- It runs mod entrypoints after Minecraft's bootstrap.
+Today Quench makes these changes:
+- It registers its own content and runs `main` entrypoints just before the built-in registries freeze.
+- It runs the side's entrypoints after Minecraft's bootstrap.
+- It converts each chunk as it loads, for Anneal's placeholders.
+- It checks a world's mod list before the world loads, for Anneal's backups.
 - It reports the client brand as `quench`.
 - It reports the server brand as `quench`.
 - It adds its version to the window title.

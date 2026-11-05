@@ -35,7 +35,8 @@ class ModLoadingTest {
 
     @BeforeEach
     void clearProperties() {
-        for (String key : List.of("fake.mod.main", "fake.mod.client", "fake.mod.sawBootstrap", "fake.bootstrap.ran", "fake.main.loader")) {
+        for (String key : List.of("fake.mod.main", "fake.mod.client", "fake.mod.sawContents", "fake.mod.beforeFreeze",
+                "fake.registries.created", "fake.registries.frozen", "fake.bootstrap.ran", "fake.main.loader")) {
             System.clearProperty(key);
         }
     }
@@ -78,8 +79,10 @@ class ModLoadingTest {
         });
 
         assertEquals("quench-game", System.getProperty("fake.mod.main"), "the mod's classes come from the game class loader");
-        assertEquals("true", System.getProperty("fake.mod.sawBootstrap"), "entrypoints run after the bootstrap's work");
+        assertEquals("true", System.getProperty("fake.mod.sawContents"), "main entrypoints run once vanilla's registry contents exist");
+        assertEquals("true", System.getProperty("fake.mod.beforeFreeze"), "main entrypoints run before the registries freeze, so mods can register");
         assertEquals("after-main=true", System.getProperty("fake.mod.client"), "client entrypoints run after main ones");
+        assertEquals("true", System.getProperty("fake.bootstrap.ran"));
         assertEquals("quench-game", System.getProperty("fake.main.loader"));
     }
 

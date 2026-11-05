@@ -11,12 +11,17 @@ import org.slf4j.LoggerFactory;
 import sh.pustka.quench.api.ClientModInitializer;
 import sh.pustka.quench.api.DedicatedServerModInitializer;
 import sh.pustka.quench.api.ModInitializer;
+import sh.pustka.quench.impl.anneal.Anneal;
 
 /**
  * The loaded mods, on the game side of the class loader split, where mod classes can be created.
- * The launch code hands them over with {@link #init} before Minecraft starts; the patched
- * {@code Bootstrap.bootStrap()} then calls {@link #onBootstrap()}, which runs every main
- * entrypoint and then the side's own.
+ * The launch code hands them over with {@link #init} before Minecraft starts. Then, during
+ * Minecraft's bootstrap:
+ * <ol>
+ *   <li>{@link #onRegistries()}, just before the built-in registries freeze, registers Quench's own
+ *       content and runs every main entrypoint, so mods can register blocks and items;</li>
+ *   <li>{@link #onBootstrap()}, once the bootstrap is done, runs the side's own entrypoints.</li>
+ * </ol>
  */
 public final class Mods {
     private static final Logger LOGGER = LoggerFactory.getLogger("Quench");
@@ -27,7 +32,8 @@ public final class Mods {
 
     private static List<LoadedMod> mods = List.of();
     private static String side = "client";
-    private static boolean initialized;
+    private static boolean mainRan;
+    private static boolean sideRan;
 
     private Mods() {
     }
@@ -51,13 +57,31 @@ public final class Mods {
         return mods;
     }
 
-    /** Runs once Minecraft's bootstrap has finished; later calls do nothing. */
-    public static synchronized void onBootstrap() {
-        if (initialized) {
+    /** Runs just before Minecraft freezes its built-in registries; later calls do nothing. */
+    public static synchronized void onRegistries() {
+        if (mainRan) {
             return;
         }
-        initialized = true;
-        run("main", ModInitializer.class, ModInitializer::onInitialize);
+        // Checked here, not inside Anneal, so turning it off never loads Anneal's classes; the
+        // launch code then leaves out Anneal's patches too
+        if (!"false".equalsIgnoreCase(System.getProperty("quench.anneal"))) {
+            Anneal.registerContent();
+        }
+        runMain();
+    }
+
+    /** Runs once Minecraft's bootstrap has finished; later calls do nothing. */
+    public static synchronized void onBootstrap() {
+        if (sideRan) {
+            return;
+        }
+        if (!mainRan) {
+            // The registry hook didn't apply, so this Minecraft version probably changed it. Main
+            // entrypoints still run, but registering content from them will fail.
+            LOGGER.warn("Running main entrypoints after the registries froze; mods can't register blocks or items");
+            runMain();
+        }
+        sideRan = true;
         if (side.equals("client")) {
             run("client", ClientModInitializer.class, ClientModInitializer::onInitializeClient);
         } else {
@@ -66,6 +90,11 @@ public final class Mods {
         if (!mods.isEmpty()) {
             LOGGER.info("Initialized {} {}", mods.size(), mods.size() == 1 ? "mod" : "mods");
         }
+    }
+
+    private static void runMain() {
+        mainRan = true;
+        run("main", ModInitializer.class, ModInitializer::onInitialize);
     }
 
     private static <T> void run(String kind, Class<T> type, Consumer<T> call) {

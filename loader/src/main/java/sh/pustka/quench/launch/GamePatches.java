@@ -3,6 +3,7 @@ package sh.pustka.quench.launch;
 import static java.lang.constant.ConstantDescs.CD_String;
 
 import java.lang.classfile.ClassTransform;
+import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeTransform;
 import java.lang.classfile.Opcode;
@@ -12,12 +13,15 @@ import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** The vanilla changes Quench makes on its own, before any mod loads. */
 final class GamePatches {
     private static final ClassDesc BRANDING = ClassDesc.of("sh.pustka.quench.impl.client.Branding");
     private static final ClassDesc MODS = ClassDesc.of("sh.pustka.quench.impl.Mods");
+    private static final ClassDesc ANNEAL = ClassDesc.of("sh.pustka.quench.impl.anneal.Anneal");
     private static final String GUI = "net/minecraft/client/gui/GuiGraphicsExtractor";
     private static final String TEXT = "(Lnet/minecraft/client/gui/Font;Ljava/lang/String;III)V";
 
@@ -26,17 +30,42 @@ final class GamePatches {
 
     /** The client also runs an integrated server for singleplayer, so it gets the server's patches too. */
     static List<ClassPatch> client() {
-        return List.of(modEntrypoints(), clientBrand(), serverBrand(), windowTitle(), titleScreen());
+        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints()));
+        patches.addAll(anneal());
+        patches.addAll(List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen()));
+        return List.copyOf(patches);
     }
 
     static List<ClassPatch> server() {
-        return List.of(modEntrypoints(), serverBrand());
+        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints()));
+        patches.addAll(anneal());
+        patches.add(serverBrand());
+        return List.copyOf(patches);
+    }
+
+    /** Anneal's hooks, unless {@code -Dquench.anneal=false} turns it off and leaves vanilla's behavior. */
+    private static List<ClassPatch> anneal() {
+        return "false".equalsIgnoreCase(System.getProperty("quench.anneal")) ? List.of() : List.of(annealChunks(), annealBackups());
     }
 
     /**
-     * Runs mod entrypoints when {@code Bootstrap.bootStrap()} returns. Both mains call it early,
-     * before the window opens or the server starts, and Minecraft's built-in registries exist once
-     * it has run.
+     * Registers Quench's content and runs mod main entrypoints just before Minecraft freezes its
+     * built-in registries: vanilla's blocks and items exist by then, and mods can still add theirs.
+     */
+    private static ClassPatch modRegistration() {
+        return new ClassPatch("net.minecraft.core.registries.BuiltInRegistries", "let mods register content before the registries freeze",
+                applied -> inMethod("bootStrap", "()V", (code, element) -> {
+                    if (isCall(element, "net/minecraft/core/registries/BuiltInRegistries", "freeze", "()V")) {
+                        code.invokestatic(MODS, "onRegistries", MethodTypeDesc.of(ConstantDescs.CD_void));
+                        applied.run();
+                    }
+                    code.with(element);
+                }));
+    }
+
+    /**
+     * Runs the side's entrypoints when {@code Bootstrap.bootStrap()} returns. Both mains call it
+     * early, before the window opens or the server starts.
      */
     private static ClassPatch modEntrypoints() {
         return new ClassPatch("net.minecraft.server.Bootstrap", "run mod entrypoints after Minecraft's bootstrap",
@@ -47,6 +76,50 @@ final class GamePatches {
                     }
                     code.with(element);
                 }));
+    }
+
+    /**
+     * Hands each saved chunk's NBT to Anneal before Minecraft reads it, after Minecraft has
+     * upgraded it to the current format, so blocks from removed mods become placeholders.
+     */
+    private static ClassPatch annealChunks() {
+        String descriptor = "(Lnet/minecraft/world/level/LevelHeightAccessor;Lnet/minecraft/world/level/chunk/PalettedContainerFactory;"
+                + "Lnet/minecraft/nbt/CompoundTag;)Lnet/minecraft/world/level/chunk/storage/SerializableChunkData;";
+        return new ClassPatch("net.minecraft.world.level.chunk.storage.SerializableChunkData", "keep blocks from removed mods as placeholders",
+                applied -> inMethod("parse", descriptor, atStart(code -> {
+                    code.aload(2);
+                    code.invokestatic(ANNEAL, "onChunkLoad", MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.of("net.minecraft.nbt.CompoundTag")));
+                    applied.run();
+                })));
+    }
+
+    /** Lets Anneal back up the world before any of it loads, if the mod list changed since last time. */
+    private static ClassPatch annealBackups() {
+        ClassDesc server = ClassDesc.of("net.minecraft.server.MinecraftServer");
+        ClassDesc storage = ClassDesc.of("net.minecraft.world.level.storage.LevelStorageSource$LevelStorageAccess");
+        return new ClassPatch("net.minecraft.server.MinecraftServer", "back up worlds when the mod list changes",
+                applied -> inMethod("loadLevel", "()V", atStart(code -> {
+                    code.aload(0);
+                    code.aload(0);
+                    code.getfield(server, "storageSource", storage);
+                    code.invokestatic(ANNEAL, "beforeWorldLoads", MethodTypeDesc.of(ConstantDescs.CD_void, server, storage));
+                    applied.run();
+                })));
+    }
+
+    /** Adds code at the start of a method and leaves the rest as it is. */
+    private static CodeTransform atStart(Consumer<CodeBuilder> start) {
+        return new CodeTransform() {
+            @Override
+            public void atStart(CodeBuilder code) {
+                start.accept(code);
+            }
+
+            @Override
+            public void accept(CodeBuilder code, CodeElement element) {
+                code.with(element);
+            }
+        };
     }
 
     /**

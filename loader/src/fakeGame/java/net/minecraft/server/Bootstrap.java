@@ -1,5 +1,7 @@
 package net.minecraft.server;
 
+import net.minecraft.core.registries.BuiltInRegistries;
+
 /** Like vanilla's: returns early once bootstrapped, which Quench's hook must survive. */
 public class Bootstrap {
     private static volatile boolean isBootstrapped;
@@ -9,6 +11,7 @@ public class Bootstrap {
             return;
         }
         isBootstrapped = true;
+        BuiltInRegistries.bootStrap();
         System.setProperty("fake.bootstrap.ran", "true");
     }
 }

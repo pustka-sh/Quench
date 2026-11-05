@@ -60,6 +60,9 @@ tasks.test {
     useJUnitPlatform()
     // Mixin keeps global state for the whole JVM, so each test class gets a fresh one
     forkEvery = 1
+    // The fake game has no real registries for Anneal's placeholder block; ChunkPlaceholdersTest
+    // covers Anneal against Minecraft's real NBT classes instead
+    systemProperty("quench.anneal", "false")
     // Minecraft's log4j config, which tests pick up from the classpath, writes logs/ into the working directory
     val testRun = layout.buildDirectory.dir("test-run")
     workingDir(testRun)
