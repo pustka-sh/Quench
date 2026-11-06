@@ -6,6 +6,7 @@ import java.lang.classfile.ClassTransform;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeTransform;
+import java.lang.classfile.Label;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.FieldInstruction;
@@ -24,6 +25,8 @@ final class GamePatches {
     private static final ClassDesc MODS = ClassDesc.of("sh.pustka.quench.impl.Mods");
     private static final ClassDesc DATA_FIXER_CHECKS = ClassDesc.of("sh.pustka.quench.impl.DataFixerChecks");
     private static final ClassDesc QUENCH_COMMANDS = ClassDesc.of("sh.pustka.quench.impl.QuenchCommands");
+    private static final ClassDesc MOD_PACKS = ClassDesc.of("sh.pustka.quench.impl.packs.ModPacks");
+    private static final ClassDesc ATLAS_CACHE = ClassDesc.of("sh.pustka.quench.impl.client.AtlasCache");
     private static final ClassDesc ANNEAL = ClassDesc.of("sh.pustka.quench.impl.anneal.Anneal");
     private static final ClassDesc ITEM_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.ItemPlaceholders");
     private static final ClassDesc ENTITY_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.EntityPlaceholders");
@@ -35,17 +38,92 @@ final class GamePatches {
 
     /** The client also runs an integrated server for singleplayer, so it gets the server's patches too. */
     static List<ClassPatch> client() {
-        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), quenchCommands()));
+        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
         patches.addAll(anneal());
+        patches.addAll(atlasCache());
         patches.addAll(List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen()));
         return List.copyOf(patches);
     }
 
+    /** The atlas cache's hooks, unless {@code -Dquench.atlasCache=false} turns it off; see {@code AtlasCache}. */
+    private static List<ClassPatch> atlasCache() {
+        if ("false".equalsIgnoreCase(System.getProperty("quench.atlasCache"))) {
+            return List.of();
+        }
+        return List.of(atlasCacheSprites(), atlasCacheLoading());
+    }
+
+    /** Hands each new sprite and what it was made from to the atlas cache, at the end of its constructor. */
+    private static ClassPatch atlasCacheSprites() {
+        ClassDesc contents = ClassDesc.of("net.minecraft.client.renderer.texture.SpriteContents");
+        ClassDesc identifier = ClassDesc.of("net.minecraft.resources.Identifier");
+        ClassDesc frameSize = ClassDesc.of("net.minecraft.client.resources.metadata.animation.FrameSize");
+        ClassDesc image = ClassDesc.of("com.mojang.blaze3d.platform.NativeImage");
+        ClassDesc optional = ClassDesc.of("java.util.Optional");
+        ClassDesc list = ClassDesc.of("java.util.List");
+        MethodTypeDesc constructor = MethodTypeDesc.of(ConstantDescs.CD_void, identifier, frameSize, image, optional, list, optional);
+        return new ClassPatch("net.minecraft.client.renderer.texture.SpriteContents", "let the atlas cache record sprites",
+                applied -> inMethod("<init>", constructor.descriptorString(), (code, element) -> {
+                    if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.RETURN) {
+                        for (int slot = 0; slot <= 6; slot++) {
+                            code.aload(slot);
+                        }
+                        code.invokestatic(ATLAS_CACHE, "created", MethodTypeDesc.of(ConstantDescs.CD_void, contents, identifier, frameSize, image, optional, list, optional));
+                        applied.run();
+                    }
+                    code.with(element);
+                }));
+    }
+
+    /**
+     * Lets the atlas cache answer {@code SpriteLoader.loadAndStitch} first: a future it returns is
+     * returned, and null lets vanilla's code carry on.
+     */
+    private static ClassPatch atlasCacheLoading() {
+        ClassDesc loader = ClassDesc.of("net.minecraft.client.renderer.texture.SpriteLoader");
+        ClassDesc future = ClassDesc.of("java.util.concurrent.CompletableFuture");
+        MethodTypeDesc method = MethodTypeDesc.of(future, ClassDesc.of("net.minecraft.server.packs.resources.ResourceManager"),
+                ClassDesc.of("net.minecraft.resources.Identifier"), ConstantDescs.CD_int, ClassDesc.of("java.util.concurrent.Executor"),
+                ClassDesc.of("java.util.Set"));
+        return new ClassPatch("net.minecraft.client.renderer.texture.SpriteLoader", "load atlases' sprites from the atlas cache",
+                applied -> inMethod("loadAndStitch", method.descriptorString(), atStart(code -> {
+                    Label vanilla = code.newLabel();
+                    code.aload(0);
+                    code.aload(1);
+                    code.aload(2);
+                    code.iload(3);
+                    code.aload(4);
+                    code.aload(5);
+                    code.invokestatic(ATLAS_CACHE, "loadAndStitch", method.insertParameterTypes(0, loader));
+                    code.dup();
+                    code.ifnull(vanilla);
+                    code.areturn();
+                    code.labelBinding(vanilla);
+                    code.pop();
+                    applied.run();
+                })));
+    }
+
     static List<ClassPatch> server() {
-        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), quenchCommands()));
+        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
         patches.addAll(anneal());
         patches.add(serverBrand());
         return List.copyOf(patches);
+    }
+
+    /**
+     * Gives every resource and data pack repository a source for mods' packs, at the start of the
+     * {@code PackRepository} constructor, before it keeps its sources; see {@code ModPacks}.
+     */
+    private static ClassPatch modPacks() {
+        ClassDesc sources = ClassDesc.of("net.minecraft.server.packs.repository.RepositorySource").arrayType();
+        return new ClassPatch("net.minecraft.server.packs.repository.PackRepository", "load mods' assets and data as packs",
+                applied -> inMethod("<init>", MethodTypeDesc.of(ConstantDescs.CD_void, sources).descriptorString(), atStart(code -> {
+                    code.aload(1);
+                    code.invokestatic(MOD_PACKS, "withMods", MethodTypeDesc.of(sources, sources));
+                    code.astore(1);
+                    applied.run();
+                })));
     }
 
     /**

@@ -1,5 +1,6 @@
 package sh.pustka.quench.impl;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -26,8 +27,12 @@ import sh.pustka.quench.impl.anneal.Anneal;
 public final class Mods {
     private static final Logger LOGGER = LoggerFactory.getLogger("Quench");
 
-    /** One loaded mod. */
-    public record LoadedMod(String id, String name, String version, Map<String, List<String>> entrypoints) {
+    /**
+     * One loaded mod.
+     *
+     * @param paths the mod's jar, or in development its classes and resources folders
+     */
+    public record LoadedMod(String id, String name, String version, Map<String, List<String>> entrypoints, List<Path> paths) {
     }
 
     private static List<LoadedMod> mods = List.of();
@@ -40,15 +45,17 @@ public final class Mods {
 
     /**
      * Called by the launch code, through reflection and with only JDK types, since it runs in the
-     * other class loader. Each map has "id", "name", "version" and "entrypoints".
+     * other class loader. Each map has "id", "name", "version", "entrypoints" and "paths", the
+     * last as absolute path strings.
      */
     @SuppressWarnings("unchecked")
     public static synchronized void init(String side, List<Map<String, Object>> loaded) {
         Mods.side = side;
         List<LoadedMod> list = new ArrayList<>();
         for (Map<String, Object> mod : loaded) {
+            List<Path> paths = ((List<String>) mod.getOrDefault("paths", List.of())).stream().map(Path::of).toList();
             list.add(new LoadedMod((String) mod.get("id"), (String) mod.get("name"), (String) mod.get("version"),
-                    (Map<String, List<String>>) mod.get("entrypoints")));
+                    (Map<String, List<String>>) mod.get("entrypoints"), paths));
         }
         mods = List.copyOf(list);
     }
@@ -68,6 +75,18 @@ public final class Mods {
             Anneal.registerContent();
         }
         runMain();
+        numberStates();
+    }
+
+    /** Gives what Quench and mods registered its state numbers; see {@link StateIds}. */
+    private static void numberStates() {
+        // Quench's own tests run against a stand-in game whose registries hold no blocks
+        try {
+            Class.forName("net.minecraft.core.registries.BuiltInRegistries", false, Mods.class.getClassLoader()).getField("BLOCK");
+        } catch (ReflectiveOperationException e) {
+            return;
+        }
+        StateIds.addMissing();
     }
 
     /** Runs once Minecraft's bootstrap has finished; later calls do nothing. */
@@ -80,6 +99,7 @@ public final class Mods {
             // entrypoints still run, but registering content from them will fail.
             LOGGER.warn("Running main entrypoints after the registries froze; mods can't register blocks or items");
             runMain();
+            numberStates();
         }
         sideRan = true;
         if (side.equals("client")) {

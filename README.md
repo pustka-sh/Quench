@@ -6,7 +6,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. There's no mod API yet beyond entrypoints, and mods' textures and models aren't loaded yet.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases are cached between launches. There's no mod API yet beyond entrypoints.
 
 ## What's here
 
@@ -169,9 +169,18 @@ BlockItem item = Registry.register(BuiltInRegistries.ITEM, itemKey,
 item.registerBlocks(Item.BY_BLOCK, item);
 ```
 
-Quench doesn't load mods' assets yet, so on the client such a block draws as Minecraft's missing-model block, and its name shows as a translation key.
+Its textures, models and name come from the mod's assets; see below. Minecraft numbers every block state once, when its `Blocks` class loads, and chunk packets carry those numbers, so Quench numbers the states of blocks registered after that, in registry order. Without that, the first chunk holding a mod's block would disconnect the client.
 
 Entity types register the same way; the example mod adds `examplemod:ruby_marker`, an invisible entity that only holds a number. Its tracking range is 0, like vanilla's marker, so it never reaches the client. An entity that does would need a client renderer, and Quench has no way to register one yet. Vanilla would log "No data fixer registered" as an error for every mod's entity type; Quench skips that check outside the `minecraft` namespace.
+
+### Assets and data
+
+A mod's `assets` and `data` folders work as they do in a resource pack and a data pack. Quench loads each mod's as a built-in pack named `mod/<id>`, from its jar, or in development from its resources folder.
+- **Always on:** the packs sit just above vanilla's, in the order mods load. Resource packs and a world's own data packs still go on top, so they can override what a mod adds.
+- **Where they show:** `/datapack list` shows `[mod/examplemod (mod)]`.
+- **The example mod:** it has its ruby block's texture, model, item model and name in `assets/examplemod`, and a loot table in `data/examplemod`. It also adds the block to vanilla's `#minecraft:mineable/pickaxe` tag from `data/minecraft`.
+
+Quench's own pack, `quench`, has the placeholders' model and texture.
 
 ### Mixins
 
@@ -206,7 +215,7 @@ The spec's [Mod API design](Minecraft%20Loader%20Spec.md#mod-api-design) explain
 Without a loader's help, removing a mod destroys what it added: the next time their chunks load, Minecraft turns its blocks into air and drops their block entities, its items vanish from chests, inventories and the ground, and its entities are skipped for good. Anneal, Quench's world safety, prevents that:
 - **Block placeholders:** as a chunk loads, each block whose mod isn't installed becomes a `quench:placeholder` block. Its block entity keeps the original block state and the original block entity's data, such as a modded chest's items.
   - Placeholders can't be broken in survival, pushed by pistons or blown up, and drop nothing.
-  - Quench doesn't load assets yet, so the client draws them as the missing-model block.
+  - They draw as a dark block with an orange frame and a question mark, from Quench's own resources, so they stand out from both real blocks and Minecraft's missing texture. Placeholder items look the same.
 - **Item placeholders:** each stack of an item whose mod isn't installed becomes a stack of `quench:placeholder` items, named "Placeholder for examplemod:ruby_block". The original stack, components and all, is kept in its custom data.
   - This covers every item Minecraft reads from saved data: containers, player inventories and equipment, items on the ground or in item frames, and items inside other items, like a shulker box's contents.
   - Placeholders stack only up to the count they started with, so no stack grows past what the original item allowed. A split stack comes back as two stacks.
@@ -257,6 +266,29 @@ Patched classes are cached between launches in `.quench/cache/transform/` inside
 
 With today's handful of patches, the cache makes no measurable difference to startup. It's there for when mods add many more.
 
+### Atlas cache
+
+Building a texture atlas means listing its sprites, reading and decoding every PNG and its metadata, then stitching them together and making mipmaps. The first part gives the same answer every launch until a resource pack or mod changes, so the client keeps it in `.quench/cache/atlases/` inside the game directory: each sprite's decoded pixels and metadata, about 8 MB for vanilla's 12 atlases.
+- **Warm launches:** each atlas's sprites come from the cache, built a batch at a time across the loading threads. Then vanilla's own code stitches them, makes their mipmaps and uploads them, exactly as for freshly decoded sprites.
+- **Identical output:** the same sprites through the same code give the same atlas. `-Dquench.atlasCache.verify=true` checks this by also building each atlas vanilla's way and comparing every sprite at every mip level; on vanilla's assets, all 12 atlases match pixel for pixel.
+- **Cache key:** the game version, the mods, the atlas, and a fingerprint of every resource pack in order. Zip packs and mod jars count by path, size and modification time, folder packs by every file's, and vanilla's own by the game jar. Any change rebuilds the atlas, and a pack of a kind Quench can't fingerprint leaves it uncached.
+- **Cleanup:** each atlas keeps its current entry and the one before.
+
+Measured on the same machine as the benchmarks, 5 launches each, through `:bench`'s harness:
+
+| | Cache off | Cache on |
+| --- | --- | --- |
+| Resource reload, vanilla's assets | 1.26 s | 1.09 s |
+| Resource reload, with 4,000 extra block textures | 1.43 s | 1.31 s |
+| Atlas loading CPU time, vanilla's assets | 2.1–2.8 s | 1.0–1.3 s |
+
+The gain is small because vanilla already decodes sprites across every core, alongside model loading. What's left is model baking, shader compiling and, on the render thread, uploading the atlases. Minecraft 26.3 composes each atlas on the GPU, from a texture per sprite, and that took 130 ms for vanilla's atlases and 280 ms with the extra textures. Caching baked models and compiled shaders, and uploading cached atlases directly, are still to do.
+
+| System property | What it does |
+| --- | --- |
+| `-Dquench.atlasCache=false` | Turns the atlas cache off and patches none of it in |
+| `-Dquench.atlasCache.verify=true` | Builds every atlas both ways and logs whether they match |
+
 Today Quench makes these changes:
 - It registers its own content and runs `main` entrypoints just before the built-in registries freeze.
 - It runs the side's entrypoints after Minecraft's bootstrap.
@@ -266,6 +298,8 @@ Today Quench makes these changes:
 - It lets Anneal swap a saved entity's data before the entity is created, for its entity placeholders.
 - It checks a world's mod list before the world loads, for Anneal's backups.
 - It adds Quench's own commands, such as `/quench leftovers`.
+- It loads mods' assets and data as built-in packs.
+- It lets the atlas cache record each sprite as it's made, and build atlases from its cache.
 - It reports the client brand as `quench`.
 - It reports the server brand as `quench`.
 - It adds its version to the window title.
