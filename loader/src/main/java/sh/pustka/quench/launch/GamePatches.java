@@ -23,6 +23,7 @@ final class GamePatches {
     private static final ClassDesc BRANDING = ClassDesc.of("sh.pustka.quench.impl.client.Branding");
     private static final ClassDesc MODS = ClassDesc.of("sh.pustka.quench.impl.Mods");
     private static final ClassDesc DATA_FIXER_CHECKS = ClassDesc.of("sh.pustka.quench.impl.DataFixerChecks");
+    private static final ClassDesc QUENCH_COMMANDS = ClassDesc.of("sh.pustka.quench.impl.QuenchCommands");
     private static final ClassDesc ANNEAL = ClassDesc.of("sh.pustka.quench.impl.anneal.Anneal");
     private static final ClassDesc ITEM_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.ItemPlaceholders");
     private static final ClassDesc ENTITY_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.EntityPlaceholders");
@@ -34,17 +35,38 @@ final class GamePatches {
 
     /** The client also runs an integrated server for singleplayer, so it gets the server's patches too. */
     static List<ClassPatch> client() {
-        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes()));
+        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), quenchCommands()));
         patches.addAll(anneal());
         patches.addAll(List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen()));
         return List.copyOf(patches);
     }
 
     static List<ClassPatch> server() {
-        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes()));
+        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), quenchCommands()));
         patches.addAll(anneal());
         patches.add(serverBrand());
         return List.copyOf(patches);
+    }
+
+    /**
+     * Adds Quench's own commands, such as {@code /quench leftovers}, when Minecraft sets up its
+     * commands: at the end of the {@code Commands} constructor, after vanilla's are registered.
+     */
+    private static ClassPatch quenchCommands() {
+        ClassDesc commands = ClassDesc.of("net.minecraft.commands.Commands");
+        ClassDesc selection = ClassDesc.of("net.minecraft.commands.Commands$CommandSelection");
+        ClassDesc context = ClassDesc.of("net.minecraft.commands.CommandBuildContext");
+        return new ClassPatch("net.minecraft.commands.Commands", "add Quench's commands",
+                applied -> inMethod("<init>", MethodTypeDesc.of(ConstantDescs.CD_void, selection, context).descriptorString(), (code, element) -> {
+                    if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.RETURN) {
+                        code.aload(0);
+                        code.aload(1);
+                        code.aload(2);
+                        code.invokestatic(QUENCH_COMMANDS, "register", MethodTypeDesc.of(ConstantDescs.CD_void, commands, selection, context));
+                        applied.run();
+                    }
+                    code.with(element);
+                }));
     }
 
     /**

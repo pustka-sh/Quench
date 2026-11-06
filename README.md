@@ -6,7 +6,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities. Removing a mod keeps its blocks, items and entities as placeholders, and worlds are backed up when their mods change. There's no mod API yet beyond entrypoints, and mods' textures and models aren't loaded yet.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. There's no mod API yet beyond entrypoints, and mods' textures and models aren't loaded yet.
 
 ## What's here
 
@@ -217,6 +217,13 @@ Without a loader's help, removing a mod destroys what it added: the next time th
   - Anything riding the entity, such as a vanilla mob on a modded mount, stays riding the placeholder.
   - Only entities loading from saved data count: chunks, players' vehicles, passengers. Spawners and commands naming a missing entity still fail as in vanilla.
 - **Restore on reinstall:** when the mod is back, placeholders turn back into the original blocks, items and entities, block entities, components, riders and all.
+- **Clean removal:** `/quench leftovers` lists what removed mods left behind, and `/quench leftovers delete <mod>` deletes one mod's leftovers for good.
+  - **Listing:** for each mod, how many blocks, items and entities it left, by name, with one location to click on. It saves the world first, then reads every saved chunk and player, so it also finds what's in chunks that haven't loaded since the mod went.
+  - **Deleting:** blocks turn to air, along with what they kept, such as a modded chest's contents. Items leave containers, inventories and ender chests, and an item on the ground goes with its item. Entities go, and whatever rode them stays where it is.
+  - **While the game runs:** loaded chunks and online players change in place, the way `/setblock` and `/data` change things. Everything else changes as saved, a little each tick, so the server doesn't stall.
+  - **What counts:** only names that aren't registered. If a mod is still installed but an update dropped one of its blocks, deleting that mod's leftovers removes just that block. Vanilla's own blocks, items and entities never count.
+  - **Who can:** it takes the same permission as `/fill`, so an op on a server, or cheats in singleplayer. The backup made when the mod was removed still has everything.
+  - **Not covered:** a removed mod's items inside another removed mod's placeholders, and spawners or beehives set to one of its entities. Something moved while the command runs can be missed; running it again finds it.
 - **Backups:** before a world opens with a different mod list than last time, Quench zips it and says what changed, such as "1 mod removed".
   - **Where:** on the client, backups go in vanilla's `backups` folder with a toast; on a dedicated server, in `backups` inside the server folder, with a log line.
   - **The list:** each world's mod list lives in `quench/mods.json` inside the world. A world opened through Quench for the first time counts as having had no mods, so it's backed up once.
@@ -225,7 +232,7 @@ Without a loader's help, removing a mod destroys what it added: the next time th
 
 `-Dquench.anneal=false` turns all of this off and patches none of it in. Placeholders already in a world are then unknown content too, and are lost the way vanilla loses it.
 
-Not done yet: a removed mod's components or enchantments on vanilla items, and the command that lists what a removed mod left behind and deletes it on purpose.
+Not done yet: a removed mod's components or enchantments on vanilla items.
 
 ## How Quench boots the game
 
@@ -258,6 +265,7 @@ Today Quench makes these changes:
 - It reads saved item stacks through Anneal, for its item placeholders.
 - It lets Anneal swap a saved entity's data before the entity is created, for its entity placeholders.
 - It checks a world's mod list before the world loads, for Anneal's backups.
+- It adds Quench's own commands, such as `/quench leftovers`.
 - It reports the client brand as `quench`.
 - It reports the server brand as `quench`.
 - It adds its version to the window title.

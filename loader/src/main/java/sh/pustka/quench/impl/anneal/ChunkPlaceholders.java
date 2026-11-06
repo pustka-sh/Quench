@@ -38,6 +38,7 @@ public final class ChunkPlaceholders {
     public static final String ORIGINAL_STATE = "original_state";
     public static final String ORIGINAL_BLOCK_ENTITY = "original_block_entity";
     private static final int SECTION_BLOCKS = 16 * 16 * 16;
+    private static final StringTag AIR = StringTag.valueOf("minecraft:air");
 
     /**
      * What a conversion did.
@@ -137,6 +138,111 @@ public final class ChunkPlaceholders {
             forgetLightAndHeightmaps(chunk, sections);
         }
         return new Result(placed, restored, missing);
+    }
+
+    /** Receives each leftover block found: the missing block's name and where it is. */
+    @FunctionalInterface
+    interface BlockSink {
+        void found(String name, int x, int y, int z);
+    }
+
+    /**
+     * Finds a removed mod's blocks in a saved chunk: its placeholders, and its blocks in chunks
+     * that haven't loaded since the mod went, which would become placeholders when they do. With
+     * {@code delete}, it replaces them with air, along with what they kept, such as a modded
+     * chest's contents, and has Minecraft recompute the chunk's light.
+     *
+     * @param leftover whether a missing block's name counts, such as one from the mod being deleted
+     * @return how many blocks it found
+     */
+    static int leftovers(CompoundTag chunk, Predicate<String> leftover, BlockSink sink, boolean delete) {
+        ListTag sections = chunk.getList("sections").orElse(null);
+        if (sections == null) {
+            return 0;
+        }
+        int chunkX = chunk.getIntOr("xPos", 0);
+        int chunkZ = chunk.getIntOr("zPos", 0);
+        BlockEntities blockEntities = null;
+        int found = 0;
+
+        for (int s = 0; s < sections.size(); s++) {
+            CompoundTag section = sections.getCompound(s).orElse(null);
+            CompoundTag states = section == null ? null : section.getCompound("block_states").orElse(null);
+            ListTag palette = states == null ? null : states.getList("palette").orElse(null);
+            String[] names = palette == null || palette.isEmpty() ? null : names(palette);
+            if (names == null) {
+                continue;
+            }
+            boolean[] missing = new boolean[names.length];
+            boolean candidates = false;
+            for (int i = 0; i < names.length; i++) {
+                if (names[i].equals(PLACEHOLDER)) {
+                    candidates = true;
+                } else if (!isVanilla(names[i]) && leftover.test(names[i])) {
+                    missing[i] = true;
+                    candidates = true;
+                }
+            }
+            if (!candidates) {
+                continue;
+            }
+            int[] indices = decode(states, names.length);
+            if (indices == null) {
+                continue;
+            }
+            if (blockEntities == null) {
+                blockEntities = new BlockEntities(chunk);
+            }
+
+            int sectionY = section.getByteOr("Y", (byte) 0);
+            Palette rebuilt = new Palette();
+            int[] remapped = new int[SECTION_BLOCKS];
+            int foundHere = 0;
+            for (int i = 0; i < SECTION_BLOCKS; i++) {
+                int entry = indices[i];
+                int x = chunkX * 16 + (i & 15);
+                int y = sectionY * 16 + (i >> 8);
+                int z = chunkZ * 16 + ((i >> 4) & 15);
+                String name = null;
+                if (missing[entry]) {
+                    name = names[entry];
+                } else if (names[entry].equals(PLACEHOLDER)) {
+                    String original = originalName(blockEntities.get(x, y, z));
+                    name = original != null && leftover.test(original) ? original : null;
+                }
+                if (name == null) {
+                    remapped[i] = rebuilt.indexOf(palette.get(entry));
+                    continue;
+                }
+                sink.found(name, x, y, z);
+                foundHere++;
+                remapped[i] = rebuilt.indexOf(AIR);
+                if (delete) {
+                    blockEntities.remove(x, y, z);
+                }
+            }
+            if (delete && foundHere > 0) {
+                encode(states, rebuilt.entries, remapped);
+            }
+            found += foundHere;
+        }
+
+        if (delete && found > 0) {
+            blockEntities.writeBack();
+            forgetLightAndHeightmaps(chunk, sections);
+            // Ticks Minecraft scheduled for the deleted blocks, which it would skip anyway
+            chunk.getList("block_ticks").ifPresent(ticks -> ticks.removeIf(tick ->
+                    tick instanceof CompoundTag scheduled && scheduled.getString("i").map(leftover::test).orElse(false)));
+        }
+        return found;
+    }
+
+    /** The name of the block a placeholder block entity stands in for, or null if it isn't one. */
+    private static String originalName(CompoundTag blockEntity) {
+        if (blockEntity == null || !blockEntity.getStringOr("id", "").equals(PLACEHOLDER)) {
+            return null;
+        }
+        return blockEntity.getCompound(ORIGINAL_STATE).flatMap(state -> state.getString("id")).orElse(null);
     }
 
     /**

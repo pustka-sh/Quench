@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -33,7 +34,8 @@ import sh.pustka.quench.impl.client.BackupToasts;
  * Anneal, Quench's world safety: removing a mod never destroys a world. Patched vanilla code calls
  * in here to register the placeholder block, item and entity, to convert each chunk as it loads,
  * and to back up a world whose mod list changed; {@link ItemPlaceholders} and
- * {@link EntityPlaceholders} convert items and entities as they're read.
+ * {@link EntityPlaceholders} convert items and entities as they're read, and
+ * {@link LeftoversCommand} lists and deletes what removed mods left behind.
  * {@code -Dquench.anneal=false} turns it all off, leaving vanilla's behavior: a removed mod's
  * blocks turn to air, and its items and entities vanish.
  */
@@ -42,6 +44,7 @@ public final class Anneal {
     private static final Map<String, Boolean> KNOWN_BLOCKS = new ConcurrentHashMap<>();
     private static final Map<String, Boolean> KNOWN_ITEMS = new ConcurrentHashMap<>();
     private static final Map<String, Boolean> KNOWN_ENTITIES = new ConcurrentHashMap<>();
+    private static final Map<String, Boolean> KNOWN_BLOCK_ENTITIES = new ConcurrentHashMap<>();
     private static final Set<String> REPORTED = ConcurrentHashMap.newKeySet();
     private static volatile boolean registered;
 
@@ -150,10 +153,27 @@ public final class Anneal {
         });
     }
 
-    private static boolean blockExists(String name) {
+    static boolean blockExists(String name) {
         return KNOWN_BLOCKS.computeIfAbsent(name, n -> {
             Identifier id = Identifier.tryParse(n);
             return id != null && BuiltInRegistries.BLOCK.containsKey(id);
         });
+    }
+
+    static boolean blockEntityExists(String name) {
+        return KNOWN_BLOCK_ENTITIES.computeIfAbsent(name, n -> {
+            Identifier id = Identifier.tryParse(n);
+            return id != null && BuiltInRegistries.BLOCK_ENTITY_TYPE.containsKey(id);
+        });
+    }
+
+    /** Whether Anneal is on: off, with {@code -Dquench.anneal=false}, nothing is kept, so nothing is left behind. */
+    public static boolean active() {
+        return registered;
+    }
+
+    /** What counts as left behind by the given namespaces, as this game's registries see it. */
+    static Leftovers.Rules leftoverRules(Predicate<String> namespaces) {
+        return new Leftovers.Rules(Anneal::blockExists, Anneal::itemExists, Anneal::entityExists, Anneal::blockEntityExists, namespaces);
     }
 }
