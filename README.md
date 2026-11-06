@@ -6,7 +6,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks and items. Removing a mod keeps its blocks and items as placeholders, and worlds are backed up when their mods change. There's no mod API yet beyond entrypoints, and mods' textures and models aren't loaded yet.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities. Removing a mod keeps its blocks, items and entities as placeholders, and worlds are backed up when their mods change. There's no mod API yet beyond entrypoints, and mods' textures and models aren't loaded yet.
 
 ## What's here
 
@@ -155,7 +155,7 @@ Quench can't start because of 2 problems with your mods:
 
 During development, `runClient` and `runServer` load the project being built as a mod; Tongs passes its classes and resources folders to Quench.
 
-### Blocks and items
+### Blocks, items and entities
 
 Mods register content from their `main` entrypoint with vanilla's own registries. The example mod adds a block and its item:
 
@@ -170,6 +170,8 @@ item.registerBlocks(Item.BY_BLOCK, item);
 ```
 
 Quench doesn't load mods' assets yet, so on the client such a block draws as Minecraft's missing-model block, and its name shows as a translation key.
+
+Entity types register the same way; the example mod adds `examplemod:ruby_marker`, an invisible entity that only holds a number. Its tracking range is 0, like vanilla's marker, so it never reaches the client. An entity that does would need a client renderer, and Quench has no way to register one yet. Vanilla would log "No data fixer registered" as an error for every mod's entity type; Quench skips that check outside the `minecraft` namespace.
 
 ### Mixins
 
@@ -201,7 +203,7 @@ The spec's [Mod API design](Minecraft%20Loader%20Spec.md#mod-api-design) explain
 
 ## World safety: Anneal
 
-Without a loader's help, removing a mod destroys what it added: the next time their chunks load, Minecraft turns its blocks into air and drops their block entities, and its items vanish from chests, inventories and the ground. Anneal, Quench's world safety, prevents that:
+Without a loader's help, removing a mod destroys what it added: the next time their chunks load, Minecraft turns its blocks into air and drops their block entities, its items vanish from chests, inventories and the ground, and its entities are skipped for good. Anneal, Quench's world safety, prevents that:
 - **Block placeholders:** as a chunk loads, each block whose mod isn't installed becomes a `quench:placeholder` block. Its block entity keeps the original block state and the original block entity's data, such as a modded chest's items.
   - Placeholders can't be broken in survival, pushed by pistons or blown up, and drop nothing.
   - Quench doesn't load assets yet, so the client draws them as the missing-model block.
@@ -209,16 +211,21 @@ Without a loader's help, removing a mod destroys what it added: the next time th
   - This covers every item Minecraft reads from saved data: containers, player inventories and equipment, items on the ground or in item frames, and items inside other items, like a shulker box's contents.
   - Placeholders stack only up to the count they started with, so no stack grows past what the original item allowed. A split stack comes back as two stacks.
   - Anything Minecraft reads as NBT counts, so a command's NBT naming a missing item makes a placeholder too. Data packs' JSON doesn't: a recipe naming a missing item still fails as it does in vanilla.
-- **Restore on reinstall:** when the mod is back, placeholders turn back into the original blocks and items, block entities, components and all.
+- **Entity placeholders:** each entity whose mod isn't installed becomes a `quench:placeholder` entity in the same spot, with the same UUID, keeping all of the original's saved data.
+  - It does nothing: it doesn't move, can't be hurt, pushed or blown up, and sets off nothing.
+  - It never reaches a client, so it's invisible.
+  - Anything riding the entity, such as a vanilla mob on a modded mount, stays riding the placeholder.
+  - Only entities loading from saved data count: chunks, players' vehicles, passengers. Spawners and commands naming a missing entity still fail as in vanilla.
+- **Restore on reinstall:** when the mod is back, placeholders turn back into the original blocks, items and entities, block entities, components, riders and all.
 - **Backups:** before a world opens with a different mod list than last time, Quench zips it and says what changed, such as "1 mod removed".
   - **Where:** on the client, backups go in vanilla's `backups` folder with a toast; on a dedicated server, in `backups` inside the server folder, with a log line.
   - **The list:** each world's mod list lives in `quench/mods.json` inside the world. A world opened through Quench for the first time counts as having had no mods, so it's backed up once.
   - **Pruning:** each world keeps its 5 newest Anneal backups. A backup never leaves less than 256 MB of free disk space; to fit one, the world's oldest backups are deleted first, and if that's not enough, it's skipped with a warning. Minecraft's own "Make Backup" zips are never touched.
-- **Vanilla content:** Anneal works on saved data just before Minecraft reads it, and only for blocks and items outside the `minecraft` namespace. A chunk or item with nothing from a missing mod loads exactly as vanilla would load it. A changed chunk has its light and heightmaps recomputed.
+- **Vanilla content:** Anneal works on saved data just before Minecraft reads it, and only for blocks, items and entities outside the `minecraft` namespace. Anything with nothing from a missing mod loads exactly as vanilla would load it. A changed chunk has its light and heightmaps recomputed.
 
-`-Dquench.anneal=false` turns all of this off and patches none of it in. Placeholders already in a world are then unknown blocks and items too, and are lost the way vanilla loses them.
+`-Dquench.anneal=false` turns all of this off and patches none of it in. Placeholders already in a world are then unknown content too, and are lost the way vanilla loses it.
 
-Not done yet: entities from removed mods; a removed mod's components or enchantments on vanilla items; and the command that lists what a removed mod left behind and deletes it on purpose.
+Not done yet: a removed mod's components or enchantments on vanilla items, and the command that lists what a removed mod left behind and deletes it on purpose.
 
 ## How Quench boots the game
 
@@ -247,7 +254,9 @@ Today Quench makes these changes:
 - It registers its own content and runs `main` entrypoints just before the built-in registries freeze.
 - It runs the side's entrypoints after Minecraft's bootstrap.
 - It converts each chunk as it loads, for Anneal's block placeholders.
+- It skips vanilla's data fixer check for mods' entity types.
 - It reads saved item stacks through Anneal, for its item placeholders.
+- It lets Anneal swap a saved entity's data before the entity is created, for its entity placeholders.
 - It checks a world's mod list before the world loads, for Anneal's backups.
 - It reports the client brand as `quench`.
 - It reports the server brand as `quench`.

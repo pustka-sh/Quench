@@ -14,6 +14,8 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -29,15 +31,17 @@ import sh.pustka.quench.impl.client.BackupToasts;
 
 /**
  * Anneal, Quench's world safety: removing a mod never destroys a world. Patched vanilla code calls
- * in here to register the placeholder block and item, to convert each chunk as it loads, and to
- * back up a world whose mod list changed; {@link ItemPlaceholders} converts items as they're read.
+ * in here to register the placeholder block, item and entity, to convert each chunk as it loads,
+ * and to back up a world whose mod list changed; {@link ItemPlaceholders} and
+ * {@link EntityPlaceholders} convert items and entities as they're read.
  * {@code -Dquench.anneal=false} turns it all off, leaving vanilla's behavior: a removed mod's
- * blocks turn to air and its items vanish.
+ * blocks turn to air, and its items and entities vanish.
  */
 public final class Anneal {
     private static final Logger LOGGER = LoggerFactory.getLogger("Anneal");
     private static final Map<String, Boolean> KNOWN_BLOCKS = new ConcurrentHashMap<>();
     private static final Map<String, Boolean> KNOWN_ITEMS = new ConcurrentHashMap<>();
+    private static final Map<String, Boolean> KNOWN_ENTITIES = new ConcurrentHashMap<>();
     private static final Set<String> REPORTED = ConcurrentHashMap.newKeySet();
     private static volatile boolean registered;
 
@@ -45,8 +49,8 @@ public final class Anneal {
     }
 
     /**
-     * Registers the placeholder block, its block entity and the placeholder item, all named
-     * {@code quench:placeholder}; called before the registries freeze.
+     * Registers the placeholder block, its block entity, the placeholder item and the placeholder
+     * entity, all named {@code quench:placeholder}; called before the registries freeze.
      */
     public static void registerContent() {
         ResourceKey<Block> key = ResourceKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath("quench", "placeholder"));
@@ -60,6 +64,14 @@ public final class Anneal {
         // A plain item, not the block's: placeholder blocks drop nothing, and pick-block gives nothing
         ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, key.identifier());
         Registry.register(BuiltInRegistries.ITEM, itemKey, new Item(new Item.Properties().setId(itemKey)));
+        // Tracking range 0 keeps it on the server, as vanilla does for its marker
+        ResourceKey<EntityType<?>> entityKey = ResourceKey.create(Registries.ENTITY_TYPE, key.identifier());
+        Registry.register(BuiltInRegistries.ENTITY_TYPE, entityKey, EntityType.Builder.<PlaceholderEntity>of(PlaceholderEntity::new, MobCategory.MISC)
+                .sized(0.5F, 0.5F)
+                .noSummon()
+                .fireImmune()
+                .clientTrackingRange(0)
+                .build(entityKey));
         registered = true;
     }
 
@@ -124,6 +136,17 @@ public final class Anneal {
         return KNOWN_ITEMS.computeIfAbsent(name, n -> {
             Identifier id = Identifier.tryParse(n);
             return id != null && BuiltInRegistries.ITEM.containsKey(id);
+        });
+    }
+
+    /** Like {@link #itemExists}, for entity types. */
+    static boolean entityExists(String name) {
+        if (!registered) {
+            return true;
+        }
+        return KNOWN_ENTITIES.computeIfAbsent(name, n -> {
+            Identifier id = Identifier.tryParse(n);
+            return id != null && BuiltInRegistries.ENTITY_TYPE.containsKey(id);
         });
     }
 

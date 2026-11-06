@@ -22,8 +22,10 @@ import java.util.function.Consumer;
 final class GamePatches {
     private static final ClassDesc BRANDING = ClassDesc.of("sh.pustka.quench.impl.client.Branding");
     private static final ClassDesc MODS = ClassDesc.of("sh.pustka.quench.impl.Mods");
+    private static final ClassDesc DATA_FIXER_CHECKS = ClassDesc.of("sh.pustka.quench.impl.DataFixerChecks");
     private static final ClassDesc ANNEAL = ClassDesc.of("sh.pustka.quench.impl.anneal.Anneal");
     private static final ClassDesc ITEM_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.ItemPlaceholders");
+    private static final ClassDesc ENTITY_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.EntityPlaceholders");
     private static final String GUI = "net/minecraft/client/gui/GuiGraphicsExtractor";
     private static final String TEXT = "(Lnet/minecraft/client/gui/Font;Ljava/lang/String;III)V";
 
@@ -32,17 +34,34 @@ final class GamePatches {
 
     /** The client also runs an integrated server for singleplayer, so it gets the server's patches too. */
     static List<ClassPatch> client() {
-        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints()));
+        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes()));
         patches.addAll(anneal());
         patches.addAll(List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen()));
         return List.copyOf(patches);
     }
 
     static List<ClassPatch> server() {
-        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints()));
+        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes()));
         patches.addAll(anneal());
         patches.add(serverBrand());
         return List.copyOf(patches);
+    }
+
+    /**
+     * Skips vanilla's data fixer lookup when a mod builds an entity type, which can only fail and
+     * log an error; see {@code DataFixerChecks}.
+     */
+    private static ClassPatch modEntityTypes() {
+        String descriptor = "(Lcom/mojang/datafixers/DSL$TypeReference;Ljava/lang/String;)Lcom/mojang/datafixers/types/Type;";
+        return new ClassPatch("net.minecraft.world.entity.EntityType$Builder", "skip data fixer checks for mods' entity types",
+                applied -> inMethod("build", "(Lnet/minecraft/resources/ResourceKey;)Lnet/minecraft/world/entity/EntityType;", (code, element) -> {
+                    if (isCall(element, "net/minecraft/util/Util", "fetchChoiceType", descriptor)) {
+                        code.invokestatic(DATA_FIXER_CHECKS, "fetchChoiceType", MethodTypeDesc.ofDescriptor(descriptor));
+                        applied.run();
+                    } else {
+                        code.with(element);
+                    }
+                }));
     }
 
     /** Anneal's hooks, unless {@code -Dquench.anneal=false} turns it off and leaves vanilla's behavior. */
@@ -51,7 +70,8 @@ final class GamePatches {
             return List.of();
         }
         return List.of(annealChunks(), annealBackups(),
-                annealItems("net.minecraft.world.item.ItemStack"), annealItems("net.minecraft.world.item.ItemStackTemplate"));
+                annealItems("net.minecraft.world.item.ItemStack"), annealItems("net.minecraft.world.item.ItemStackTemplate"),
+                annealEntities());
     }
 
     /**
@@ -131,6 +151,26 @@ final class GamePatches {
                     }
                     code.with(element);
                 }));
+    }
+
+    /**
+     * Lets Anneal swap the data a saved entity is created from, at the start of the method every
+     * saved entity is created through, so entities from removed mods become placeholders.
+     */
+    private static ClassPatch annealEntities() {
+        ClassDesc input = ClassDesc.of("net.minecraft.world.level.storage.ValueInput");
+        ClassDesc level = ClassDesc.of("net.minecraft.world.level.Level");
+        ClassDesc request = ClassDesc.of("net.minecraft.world.entity.EntitySpawnRequest");
+        return new ClassPatch("net.minecraft.world.entity.EntityType", "keep entities from removed mods as placeholders",
+                applied -> inMethod("create", MethodTypeDesc.of(ClassDesc.of("java.util.Optional"), input, level, request).descriptorString(),
+                        atStart(code -> {
+                            code.aload(0);
+                            code.aload(1);
+                            code.aload(2);
+                            code.invokestatic(ENTITY_PLACEHOLDERS, "onEntityLoad", MethodTypeDesc.of(input, input, level, request));
+                            code.astore(0);
+                            applied.run();
+                        })));
     }
 
     /** Adds code at the start of a method and leaves the rest as it is. */

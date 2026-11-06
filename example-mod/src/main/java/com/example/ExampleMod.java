@@ -6,6 +6,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -37,5 +39,10 @@ public final class ExampleMod implements ModInitializer {
                 new BlockItem(rubyBlock, new Item.Properties().setId(itemKey).useBlockDescriptionPrefix()));
         item.registerBlocks(Item.BY_BLOCK, item);
         LOGGER.info("Registered examplemod:ruby_block");
+
+        ResourceKey<EntityType<?>> markerKey = ResourceKey.create(Registries.ENTITY_TYPE, Identifier.fromNamespaceAndPath("examplemod", "ruby_marker"));
+        Registry.register(BuiltInRegistries.ENTITY_TYPE, markerKey,
+                EntityType.Builder.<RubyMarker>of(RubyMarker::new, MobCategory.MISC).sized(0.5F, 0.5F).clientTrackingRange(0).build(markerKey));
+        LOGGER.info("Registered examplemod:ruby_marker");
     }
 }
