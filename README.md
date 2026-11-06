@@ -285,6 +285,26 @@ Not done yet: restarting the game without the mod, since the launcher starts it,
 3. Changes are made with the JDK's built-in Class-File API, not Mixin or ASM. Each one is logged, and one whose target code has moved logs a warning instead of crashing the game.
 4. They then call Minecraft's own `main` method.
 
+### Mod discovery index
+
+Finding mods reads only each jar's `quench.mod.json`, never the rest of the jar. Quench keeps what it read in `.quench/cache/mod-index.json` inside the game directory: for each jar in the mods folder, its size, its modification time, and its `quench.mod.json` or a note that it had none.
+- **Warm launches:** a jar whose size and modification time still match isn't opened. Its `quench.mod.json` comes from the index and is checked again like a freshly read one, so a broken mod is still reported every launch.
+- **New and changed jars:** these are read, in parallel when there are six or more, and the index is rewritten in one step. Jars that are gone are dropped from it.
+- **Rebuilding:** the index is only a cache. One that's missing, unreadable or from another version of Quench is rebuilt.
+
+Measured on the same machine as the benchmarks, timing discovery alone in a fresh JVM, 6 runs each:
+
+| Mods folder | Before the index | First launch | Later launches |
+| --- | --- | --- | --- |
+| The example mod's jar | 4.3 ms | 8.5 ms | 5.4 ms |
+| 200 jars of 1.5 MB | 56 ms | 30 ms | 13.5 ms |
+
+The launch right after the index is written is a little slower than later ones: 6.4 ms and 19 ms. With a single mod, the difference doesn't show in a real launch. The client found the example mod in 6–7 ms with the index or without it, and in 10 ms on the launch that wrote it.
+
+| System property | What it does |
+| --- | --- |
+| `-Dquench.modIndex=false` | Reads every jar every launch, and neither reads nor writes the index |
+
 ### Transform cache
 
 Patched classes are cached between launches in `.quench/cache/transform/` inside the game directory, so a warm launch defines them straight from the cache without patching again. Classes the patches left unchanged are remembered too.
