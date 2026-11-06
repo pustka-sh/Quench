@@ -30,9 +30,11 @@ public final class Mods {
     /**
      * One loaded mod.
      *
-     * @param paths the mod's jar, or in development its classes and resources folders
+     * @param paths  the mod's jar, or in development its classes and resources folders
+     * @param mixins the mod's Mixin config files
      */
-    public record LoadedMod(String id, String name, String version, Map<String, List<String>> entrypoints, List<Path> paths) {
+    public record LoadedMod(String id, String name, String version, Map<String, List<String>> entrypoints, List<Path> paths,
+                            List<String> mixins) {
     }
 
     private static List<LoadedMod> mods = List.of();
@@ -45,8 +47,8 @@ public final class Mods {
 
     /**
      * Called by the launch code, through reflection and with only JDK types, since it runs in the
-     * other class loader. Each map has "id", "name", "version", "entrypoints" and "paths", the
-     * last as absolute path strings.
+     * other class loader. Each map has "id", "name", "version", "entrypoints", "paths", as
+     * absolute path strings, and "mixins", the mod's Mixin config files.
      */
     @SuppressWarnings("unchecked")
     public static synchronized void init(String side, List<Map<String, Object>> loaded) {
@@ -55,7 +57,7 @@ public final class Mods {
         for (Map<String, Object> mod : loaded) {
             List<Path> paths = ((List<String>) mod.getOrDefault("paths", List.of())).stream().map(Path::of).toList();
             list.add(new LoadedMod((String) mod.get("id"), (String) mod.get("name"), (String) mod.get("version"),
-                    (Map<String, List<String>>) mod.get("entrypoints"), paths));
+                    (Map<String, List<String>>) mod.get("entrypoints"), paths, List.copyOf((List<String>) mod.getOrDefault("mixins", List.of()))));
         }
         mods = List.copyOf(list);
     }
@@ -124,31 +126,38 @@ public final class Mods {
                 try {
                     Class<?> loaded = Class.forName(className, true, Mods.class.getClassLoader());
                     if (!type.isAssignableFrom(loaded)) {
-                        throw new ModEntrypointException(mod.name() + "'s " + kind + " entrypoint " + className
+                        throw new ModEntrypointException(mod.id(), mod.name() + "'s " + kind + " entrypoint " + className
                                 + " doesn't implement " + type.getSimpleName(), null);
                     }
                     entrypoint = type.cast(loaded.getDeclaredConstructor().newInstance());
                 } catch (ModEntrypointException e) {
                     throw e;
                 } catch (ReflectiveOperationException | LinkageError e) {
-                    throw new ModEntrypointException(mod.name() + " (" + mod.id() + ") failed to load its " + kind
+                    throw new ModEntrypointException(mod.id(), mod.name() + " (" + mod.id() + ") failed to load its " + kind
                             + " entrypoint " + className, e);
                 }
                 try {
                     call.accept(entrypoint);
                 } catch (RuntimeException | LinkageError e) {
                     // Named here so the crash report says which mod to update or remove
-                    throw new ModEntrypointException(mod.name() + " (" + mod.id() + ") crashed in its " + kind
+                    throw new ModEntrypointException(mod.id(), mod.name() + " (" + mod.id() + ") crashed in its " + kind
                             + " entrypoint " + className, e);
                 }
             }
         }
     }
 
-    /** A mod's entrypoint failed; the message names the mod. */
+    /** A mod's entrypoint failed; the message names the mod, and crash reports blame it. */
     public static final class ModEntrypointException extends RuntimeException {
-        ModEntrypointException(String message, Throwable cause) {
+        private final String modId;
+
+        public ModEntrypointException(String modId, String message, Throwable cause) {
             super(message, cause);
+            this.modId = modId;
+        }
+
+        public String modId() {
+            return modId;
         }
     }
 }

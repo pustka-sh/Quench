@@ -133,6 +133,7 @@ final class Launch {
             entry.put("version", mod.metadata().version().toString());
             entry.put("entrypoints", mod.metadata().entrypoints());
             entry.put("paths", mod.paths().stream().map(path -> path.toAbsolutePath().toString()).toList());
+            entry.put("mixins", mod.metadata().mixins());
             data.add(entry);
         }
         classLoader.loadClass("sh.pustka.quench.impl.Mods").getMethod("init", String.class, List.class).invoke(null, side, data);

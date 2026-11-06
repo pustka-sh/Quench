@@ -6,7 +6,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases are cached between launches. There's no mod API yet beyond entrypoints.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases are cached between launches. There's no mod API yet beyond entrypoints.
 
 ## What's here
 
@@ -207,6 +207,7 @@ The config is a standard Mixin config. Classes under `client` or `server` apply 
 - **Mixin starts only when needed:** only if some mod lists a config. Without one, startup doesn't pay for it.
 - **Patch order:** Mixins apply after Quench's own patches.
 - **Caching:** the transform cache holds only Quench's own patches for now, so Mixins are applied again on every launch.
+- **Mod ids in stack traces:** as Fabric Loader does, Quench tags each config with its mod's id. Methods a mod injects are then named for it, such as `handler$zza000$examplemod$onInit`, and a crash report can tell whose they are.
 
 The spec's [Mod API design](Minecraft%20Loader%20Spec.md#mod-api-design) explains why mods that use Mixins count as tied to one Minecraft version.
 
@@ -242,6 +243,40 @@ Without a loader's help, removing a mod destroys what it added: the next time th
 `-Dquench.anneal=false` turns all of this off and patches none of it in. Placeholders already in a world are then unknown content too, and are lost the way vanilla loses it.
 
 Not done yet: a removed mod's components or enchantments on vanilla items.
+
+## Crash reports
+
+When the game crashes, Quench works out which mod the crash points at and says so at the top of the crash report:
+
+```
+---- Minecraft Crash Report ----
+// Shall we play a game?
+// Quench: Example Mod (examplemod) crashed while running the server. Update it or remove it.
+```
+
+Its System Details list every mod loaded, and what points at which:
+
+```
+	Quench Mods: 1 mod
+		examplemod 1.0.0: Example Mod, from C:\...\example-mod\build\classes\java\main
+	Suspected Mods: Example Mod (examplemod)
+		Example Mod (examplemod)'s code: com.example.ExampleMod.crashIfAsked
+		Example Mod (examplemod)'s Mixin, injected into net.minecraft.server.dedicated.DedicatedServer.handler$zza000$examplemod$onInitServer
+```
+
+How it decides, going through the exception, its causes and what it suppressed, from where it was thrown:
+- **Strong evidence:** a mod's own class in the stack, a Mixin handler the mod injected, or the mod's entrypoint failing.
+- **Weak evidence:** a vanilla class that a mod's Mixin changed. The mod may have broken it, or may only have been there.
+- **Quench's own code** counts only when it's nearer the error than any mod's, since Quench runs mods' entrypoints and hooks into vanilla all the time.
+- **The verdict:** with exactly one mod under strong evidence, that mod is named. Otherwise the report says it can't tell and lists the candidates, nearest the error first. With no mod involved, it says so.
+
+On the client, a window opens as the game exits. It shows the verdict, with buttons to copy the full report, open the crash reports and logs folders, and turn the mod off.
+- **Turning a mod off** renames its jar to end in `.disabled`, which Quench doesn't load, and the window says how to undo it. It's only offered for a jar in the mods folder.
+- **Its own process:** the window runs separately, since the game's process is ending and runs headless. `-Dquench.crashWindow=false` leaves it out.
+
+The example mod crashes on purpose to try this out: `-Dexamplemod.crash=init` in its main entrypoint, `title` in its title screen Mixin, or `server` in its dedicated server Mixin.
+
+Not done yet: restarting the game without the mod, since the launcher starts it, and counting recent event listeners, since Quench has no events yet.
 
 ## How Quench boots the game
 
@@ -300,6 +335,8 @@ Today Quench makes these changes:
 - It adds Quench's own commands, such as `/quench leftovers`.
 - It loads mods' assets and data as built-in packs.
 - It lets the atlas cache record each sprite as it's made, and build atlases from its cache.
+- It works out which mod each crash report points at, and names it at the top of the report.
+- It shows Quench's crash window as the client exits from a crash.
 - It reports the client brand as `quench`.
 - It reports the server brand as `quench`.
 - It adds its version to the window title.

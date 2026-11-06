@@ -23,8 +23,19 @@ public final class ExampleMod implements ModInitializer {
 
     public static Block rubyBlock;
 
+    /**
+     * Crashes on purpose where asked, so Quench's crash reports can be tried out:
+     * {@code -Dexamplemod.crash=init}, {@code title} or {@code server}.
+     */
+    public static void crashIfAsked(String where) {
+        if (where.equals(System.getProperty("examplemod.crash"))) {
+            throw new IllegalStateException("Example Mod was asked to crash here (-Dexamplemod.crash=" + where + ")");
+        }
+    }
+
     @Override
     public void onInitialize() {
+        crashIfAsked("init");
         // Vanilla classes are unobfuscated in 26.x, so mods can use them by their real names
         LOGGER.info("Hello from Example Mod on Minecraft {}!", SharedConstants.getCurrentVersion().name());
 

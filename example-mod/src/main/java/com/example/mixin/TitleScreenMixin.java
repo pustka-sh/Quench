@@ -15,5 +15,6 @@ public abstract class TitleScreenMixin {
     @Inject(method = "init", at = @At("TAIL"))
     private void examplemod$onInit(CallbackInfo ci) {
         ExampleMod.LOGGER.info("Example Mod's mixin saw the title screen open");
+        ExampleMod.crashIfAsked("title");
     }
 }

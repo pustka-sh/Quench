@@ -15,5 +15,6 @@ public abstract class DedicatedServerMixin {
     @Inject(method = "initServer", at = @At("HEAD"))
     private void examplemod$onInitServer(CallbackInfoReturnable<Boolean> cir) {
         ExampleMod.LOGGER.info("Example Mod's mixin: the dedicated server is starting");
+        ExampleMod.crashIfAsked("server");
     }
 }

@@ -2,10 +2,13 @@ package sh.pustka.quench.launch.mixin;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
 import org.spongepowered.asm.launch.MixinBootstrap;
+import org.spongepowered.asm.mixin.FabricUtil;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 import org.spongepowered.asm.mixin.Mixins;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigSource;
@@ -34,7 +37,9 @@ public final class MixinSupport {
         QuenchMixinService.side = side.equals("client") ? "CLIENT" : "SERVER";
 
         MixinBootstrap.init();
+        Map<String, String> modIds = new HashMap<>();
         for (Config config : configs) {
+            modIds.put(config.file(), config.modId());
             Mixins.addConfiguration(config.file(), new IMixinConfigSource() {
                 @Override
                 public String getId() {
@@ -46,6 +51,14 @@ public final class MixinSupport {
                     return config.modName();
                 }
             });
+        }
+        // As Fabric Loader does: Fabric's Mixin then puts the mod's id in the name of each method
+        // it injects, such as handler$zza000$examplemod$onInit, so a stack trace says whose it is
+        for (org.spongepowered.asm.mixin.transformer.Config added : Mixins.getConfigs()) {
+            String modId = modIds.get(added.getName());
+            if (modId != null) {
+                added.getConfig().decorate(FabricUtil.KEY_MOD_ID, modId);
+            }
         }
         // Mixin only selects and prepares configs once it reaches the DEFAULT phase, and has no
         // public way to get there outside its own launchers; Fabric moves it along the same way

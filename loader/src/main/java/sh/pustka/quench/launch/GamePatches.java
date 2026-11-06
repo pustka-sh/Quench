@@ -27,6 +27,7 @@ final class GamePatches {
     private static final ClassDesc QUENCH_COMMANDS = ClassDesc.of("sh.pustka.quench.impl.QuenchCommands");
     private static final ClassDesc MOD_PACKS = ClassDesc.of("sh.pustka.quench.impl.packs.ModPacks");
     private static final ClassDesc ATLAS_CACHE = ClassDesc.of("sh.pustka.quench.impl.client.AtlasCache");
+    private static final ClassDesc QUENCH_CRASHES = ClassDesc.of("sh.pustka.quench.impl.crash.QuenchCrashes");
     private static final ClassDesc ANNEAL = ClassDesc.of("sh.pustka.quench.impl.anneal.Anneal");
     private static final ClassDesc ITEM_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.ItemPlaceholders");
     private static final ClassDesc ENTITY_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.EntityPlaceholders");
@@ -39,6 +40,8 @@ final class GamePatches {
     /** The client also runs an integrated server for singleplayer, so it gets the server's patches too. */
     static List<ClassPatch> client() {
         List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
+        patches.addAll(crashReports());
+        patches.add(crashWindow());
         patches.addAll(anneal());
         patches.addAll(atlasCache());
         patches.addAll(List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen()));
@@ -106,9 +109,58 @@ final class GamePatches {
 
     static List<ClassPatch> server() {
         List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
+        patches.addAll(crashReports());
         patches.addAll(anneal());
         patches.add(serverBrand());
         return List.copyOf(patches);
+    }
+
+    /**
+     * Lets Quench name the mod a crash points at: as each crash report is made, and in the header
+     * of the report's text; see {@code QuenchCrashes}.
+     */
+    private static List<ClassPatch> crashReports() {
+        ClassDesc report = ClassDesc.of("net.minecraft.CrashReport");
+        ClassDesc list = ClassDesc.of("java.util.List");
+        ClassPatch made = new ClassPatch("net.minecraft.CrashReport", "work out which mod a crash points at",
+                applied -> inMethod("<init>", "(Ljava/lang/String;Ljava/lang/Throwable;)V", (code, element) -> {
+                    if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.RETURN) {
+                        code.aload(0);
+                        code.invokestatic(QUENCH_CRASHES, "onCrashReport", MethodTypeDesc.of(ConstantDescs.CD_void, report));
+                        applied.run();
+                    }
+                    code.with(element);
+                }));
+        ClassPatch header = new ClassPatch("net.minecraft.CrashReport", "name the mod at the top of crash reports",
+                applied -> inMethod("getFriendlyReport", "(Lnet/minecraft/ReportType;Ljava/util/List;)Ljava/lang/String;", atStart(code -> {
+                    code.aload(0);
+                    code.aload(2);
+                    code.invokestatic(QUENCH_CRASHES, "headerLines", MethodTypeDesc.of(list, report, list));
+                    code.astore(2);
+                    applied.run();
+                })));
+        return List.of(made, header);
+    }
+
+    /**
+     * Shows Quench's crash window as the client exits from a crash, once the report is saved: at
+     * the end of {@code saveReportAndShutdownSoundManager}, which both of the client's ways out of
+     * a crash go through, the one at startup and the render loop's.
+     */
+    private static ClassPatch crashWindow() {
+        ClassDesc file = ClassDesc.of("java.io.File");
+        ClassDesc report = ClassDesc.of("net.minecraft.CrashReport");
+        return new ClassPatch("net.minecraft.client.Minecraft", "show Quench's crash window",
+                applied -> inMethod("saveReportAndShutdownSoundManager", "(Lnet/minecraft/client/Minecraft;Ljava/io/File;Lnet/minecraft/CrashReport;I)I",
+                        (code, element) -> {
+                            if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.IRETURN) {
+                                code.aload(1);
+                                code.aload(2);
+                                code.invokestatic(QUENCH_CRASHES, "onClientCrash", MethodTypeDesc.of(ConstantDescs.CD_void, file, report));
+                                applied.run();
+                            }
+                            code.with(element);
+                        }));
     }
 
     /**
