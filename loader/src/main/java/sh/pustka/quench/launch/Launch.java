@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -67,6 +68,11 @@ final class Launch {
         URL loader = Launch.class.getProtectionDomain().getCodeSource().getLocation();
         Path gameDirectory = gameDirectory(args);
         List<ModCandidate> mods = findMods(side, game, gameDirectory);
+        if (mods.stream().anyMatch(mod -> !mod.metadata().mixins().isEmpty())) {
+            // Mixin's processor takes a random UUID as it starts, and seeding SecureRandom for it
+            // lists the network adapters, about 40 ms. Done here, it's ready by the time Mixin starts
+            Thread.ofPlatform().daemon().name("Quench SecureRandom seeding").start(UUID::randomUUID);
+        }
 
         List<URL> urls = new ArrayList<>(List.of(game, loader));
         for (ModCandidate mod : mods) {

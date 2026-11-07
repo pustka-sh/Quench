@@ -15,7 +15,7 @@ The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 | [`loader/`](loader) | The Quench loader (`sh.pustka.quench`): launch entries, game class loader and class patching |
 | [`tongs/`](tongs) | Tongs (`sh.pustka.tongs`), the Gradle plugin for Quench mods: sets up Minecraft and runs the game |
 | [`example-mod/`](example-mod) | A test project that uses Tongs and runs the game through Quench |
-| [`bench/`](bench) | The startup benchmark: a harness, a probe agent, and one launch profile per loader it compares |
+| [`bench/`](bench) | The startup benchmark: a harness, a probe agent, one launch profile per loader it compares, and a generator for 200 test mods |
 
 ## Requirements
 
@@ -53,7 +53,7 @@ The loader's tests run against a small fake game jar built from [`loader/src/fak
 ./gradlew :bench:benchmark -Pbench.acceptEula=true
 ```
 
-This times Minecraft starting up three ways, all with no mods: vanilla, through Quench, and through Fabric Loader. It measures what the spec's success metrics define:
+This times Minecraft starting up three ways, all with no mods: vanilla, through Quench, and through Fabric Loader. A fourth profile adds 200 mods ([Startup with 200 mods](#startup-with-200-mods)). It measures what the spec's success metrics define:
 - **Client:** from process start to the title screen, the moment the loading overlay is gone.
 - **Server:** from process start to the "Done" line.
 
@@ -82,6 +82,47 @@ Game windows open and close during client runs, so leave the machine alone while
 Every run is launched with exactly the command Tongs would use: `clientLaunchSpec` and `serverLaunchSpec` write it to JSON instead of running it. A small Java agent ([`bench/src/main/java/sh/pustka/quench/bench/probe`](bench/src/main/java/sh/pustka/quench/bench/probe)) records the measurements at the marker and then ends the process. It works the same way whichever loader runs the game, so comparing another loader only needs another launch profile next to [`bench/vanilla`](bench/vanilla) and [`bench/quench`](bench/quench).
 
 The [`bench/fabric`](bench/fabric) profile starts the game the way Fabric's installer sets it up for the official launcher. It uses vanilla's arguments plus the libraries and main classes from Fabric's own launcher profile for that version. Fabric Loader 0.20.1 is pinned so results stay comparable over time.
+
+### Startup with 200 mods
+
+```bash
+./gradlew :bench:benchmark -Pbench.profiles=quench,quench-mods -Pbench.sides=client
+```
+
+The [`bench/quench-mods`](bench/quench-mods) profile is `bench/quench` with 200 generated mods in its `mods` folder. [`bench/mods`](bench/mods) writes them from a template mod, each under a package of its own. A mod has:
+- 10 blocks, each with its item, blockstate, block model and texture
+- 5 items, each with a generated item model and a texture with a transparent edge
+- 40 classes it loads as it starts, as a real mod loads its registries, handlers and config
+- 3 Mixins: one into every block's constructor, one into the title screen, and one into each client tick
+
+That's 3,000 blocks and items, 3,000 textures, 9,000 classes and 600 Mixins, in 24 MB of jars. The same settings write the same bytes, so the mods only change when the template or the settings do, and the loader's caches stay warm between runs.
+
+| Option, on `:bench:mods:generateMods` | Default | What it is |
+| --- | --- | --- |
+| `-Pbench.mods=N` | 200 | How many mods |
+| `-Pbench.mods.blocks=N` | 10 | Blocks per mod |
+| `-Pbench.mods.items=N` | 5 | Items per mod |
+| `-Pbench.mods.classes=N` | 40 | Classes each mod loads as it starts |
+
+Measured on the same machine as above, 2026-11-07, client to the title screen, medians:
+
+| | No mods | 200 mods |
+| --- | --- | --- |
+| Warm start, 5 runs | 8.42 s | 10.82 s |
+| Cold start (`-Pbench.cold=true`), 3 runs | 8.63 s | 11.16 s |
+| Process start → Minecraft's `main`, warm | 0.83 s | 1.13 s |
+| `main` → resource reload, warm | 4.48 s | 6.55 s |
+| Resource reload, warm | 0.99 s | 1.03 s |
+
+So 200 mods start in about half the spec's 20-second budget, warm or cold. The very first launch, with every cache empty and nothing in the OS's file cache, took 12.3 s.
+
+Almost all of what the mods add happens between Minecraft's `main` and the resource reload, on the main thread, while Mixin starts, Minecraft bootstraps and the mods' entrypoints run. Profiled with JFR, the mods' extra time there is roughly:
+- **Reading their classes:** a third, inflating each from its jar.
+- **Mixin applying their 600 Mixins:** a quarter.
+- **Their own code:** a fifth, registering blocks and items and running their classes' setup.
+- **Finding classes across 200 jars:** a tenth.
+
+Reading Minecraft's own classes from its compressed, signed jar is also about a seventh of the main thread's work before the reload, with or without mods. Serving classes from one uncompressed, memory-mapped file, as the transform cache does for the classes Quench patches, would cut both. Mixin's start used to seed SecureRandom on the main thread for its first random UUID, about 40 ms; Quench now seeds it on another thread as soon as it knows a mod uses Mixin.
 
 ## Using Tongs in a mod
 
