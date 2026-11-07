@@ -6,7 +6,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases and models are cached between launches. There's no mod API yet beyond entrypoints.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. There's no mod API yet beyond entrypoints.
 
 ## What's here
 
@@ -337,7 +337,7 @@ Measured on the same machine as the benchmarks, 5 launches each, through `:bench
 | Resource reload, with 4,000 extra block textures | 1.43 s | 1.31 s |
 | Atlas loading CPU time, vanilla's assets | 2.1–2.8 s | 1.0–1.3 s |
 
-The gain is small because vanilla already decodes sprites across every core, alongside model loading. What's left is model baking, shader compiling and, on the render thread, uploading the atlases. Minecraft 26.3 composes each atlas on the GPU, from a texture per sprite, and that took 130 ms for vanilla's atlases and 280 ms with the extra textures. Baked models are cached now ([Model cache](#model-cache)). Caching compiled shaders, and uploading cached atlases directly, are still to do.
+The gain is small because vanilla already decodes sprites across every core, alongside model loading. What's left is model baking, shader compiling and, on the render thread, uploading the atlases. Minecraft 26.3 composes each atlas on the GPU, from a texture per sprite, and that took 130 ms for vanilla's atlases and 280 ms with the extra textures. Baked models and compiled shaders are cached now ([Model cache](#model-cache), [Shader cache](#shader-cache)). Uploading cached atlases directly is still to do.
 
 | System property | What it does |
 | --- | --- |
@@ -374,6 +374,44 @@ With 15 worker threads, models were the last part of the reload to be ready: abo
 | `-Dquench.modelCache=false` | Turns the model cache off and patches none of it in |
 | `-Dquench.modelCache.verify=true` | Builds every model both ways and logs whether they match |
 
+### Shader cache
+
+Minecraft 26.3 compiles each of its 192 render pipelines in three steps on the loading threads, then the driver compiles and links the result on the render thread:
+
+| Step | CPU time, 3 worker threads |
+| --- | --- |
+| GLSL to SPIR-V, with shaderc | 0.70 s |
+| Reflecting on the SPIR-V to bind vertex attributes and uniforms | 0.11 s |
+| SPIR-V back to GLSL for OpenGL, with SPIRV-Cross | 0.33 s |
+| The driver's compile and link, on the render thread | 0.07–0.12 s |
+
+The first three give the same answer every launch until a resource pack, a mod, the game or the graphics device changes. So the client keeps what they give in `.quench/cache/shaders/` inside the game directory: each pipeline's SPIR-V, its bindings and its GLSL, about 5 MB for vanilla's.
+
+How it's used and checked:
+- **Warm launches:** a pipeline's compile result is built from the cache, and the OpenGL backend gets the cached GLSL instead of decompiling. The driver still compiles and links each program as before; NVIDIA's driver keeps its own cache of that.
+- **Vulkan:** the SPIR-V is kept too, so the Vulkan backend can use the cache.
+- **Identical output:** `-Dquench.shaderCache.verify=true` compiles every pipeline both ways and compares. On vanilla's shaders, all 192 pipelines' SPIR-V, bindings and GLSL match, byte for byte.
+- **Cache key:** the game version, the mods, the same pack fingerprints as the other caches, the graphics backend, GPU, driver and device features, and whether RenderDoc is attached.
+- **Fingerprints:** each pipeline's entry also carries a fingerprint of the pipeline's definition and its shaders' sources, so a pipeline that changed is compiled afresh. Vanilla lists a pipeline's uniforms in a different order every launch, so the fingerprint sorts them.
+- **Scope:** only pipelines compiled from a reload's own shader sources use the cache. The few the loading screen compiles before the first reload, and post effects compiled later, are compiled as usual.
+- **Cleanup:** the current entry and the one before are kept.
+
+Measured on the same machine through `:bench`'s harness with the example mod and the model cache on, 4 launches each, medians:
+
+| | Cache off | Cache on |
+| --- | --- | --- |
+| Shader loading CPU time, 3 worker threads | 1.26 s | 0.14 s |
+| Resource reload, 3 worker threads | 1.28 s | 1.08 s |
+| Resource reload, 15 worker threads | 1.15 s | 0.98 s |
+| Title screen, 15 worker threads | 8.57 s | 8.37 s |
+
+With both caches, the shaders are again the last part of the reload to be ready, at about 0.6 s. That's no longer compiling: the render thread runs the driver's compiles between drawing loading-screen frames. Saving the driver's program binaries would cut those 0.07–0.12 s of compiling, but not the waiting between frames, so it isn't done.
+
+| System property | What it does |
+| --- | --- |
+| `-Dquench.shaderCache=false` | Turns the shader cache off and patches none of it in |
+| `-Dquench.shaderCache.verify=true` | Compiles every pipeline both ways and logs whether they match |
+
 Today Quench makes these changes:
 - It registers its own content and runs `main` entrypoints just before the built-in registries freeze.
 - It runs the side's entrypoints after Minecraft's bootstrap.
@@ -386,6 +424,7 @@ Today Quench makes these changes:
 - It loads mods' assets and data as built-in packs.
 - It lets the atlas cache record each sprite as it's made, and build atlases from its cache.
 - It lets the model cache answer block model parsing, block grouping and geometry baking, and save what the game made.
+- It lets the shader cache answer pipeline compiling and GLSL decompiling, and save what the game compiled.
 - It works out which mod each crash report points at, and names it at the top of the report.
 - It shows Quench's crash window as the client exits from a crash.
 - It reports the client brand as `quench`.

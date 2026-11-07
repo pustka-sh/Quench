@@ -28,6 +28,7 @@ final class GamePatches {
     private static final ClassDesc MOD_PACKS = ClassDesc.of("sh.pustka.quench.impl.packs.ModPacks");
     private static final ClassDesc ATLAS_CACHE = ClassDesc.of("sh.pustka.quench.impl.client.AtlasCache");
     private static final ClassDesc MODEL_CACHE = ClassDesc.of("sh.pustka.quench.impl.client.ModelCache");
+    private static final ClassDesc SHADER_CACHE = ClassDesc.of("sh.pustka.quench.impl.client.ShaderCache");
     private static final ClassDesc QUENCH_CRASHES = ClassDesc.of("sh.pustka.quench.impl.crash.QuenchCrashes");
     private static final ClassDesc ANNEAL = ClassDesc.of("sh.pustka.quench.impl.anneal.Anneal");
     private static final ClassDesc ITEM_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.ItemPlaceholders");
@@ -46,8 +47,134 @@ final class GamePatches {
         patches.addAll(anneal());
         patches.addAll(atlasCache());
         patches.addAll(modelCache());
+        patches.addAll(shaderCache());
         patches.addAll(List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen()));
         return List.copyOf(patches);
+    }
+
+    /** The shader cache's hooks, unless {@code -Dquench.shaderCache=false} turns it off; see {@code ShaderCache}. */
+    private static List<ClassPatch> shaderCache() {
+        if ("false".equalsIgnoreCase(System.getProperty("quench.shaderCache"))) {
+            return List.of();
+        }
+        return List.of(shaderCacheSources(), shaderCachePipelines(), shaderCacheGlsl(), shaderCacheSaving());
+    }
+
+    /**
+     * Starts the shader cache on a reload's shaders as {@code ShaderManager.loadConfigs} starts,
+     * and tells it which sources the reload compiles from as it returns.
+     */
+    private static ClassPatch shaderCacheSources() {
+        ClassDesc resources = ClassDesc.of("net.minecraft.server.packs.resources.ResourceManager");
+        ClassDesc source = ClassDesc.of("com.mojang.renderpearl.api.pipeline.ShaderSource");
+        return new ClassPatch("net.minecraft.client.renderer.ShaderManager", "load shaders from the shader cache",
+                applied -> inMethod("loadConfigs", "(Lnet/minecraft/server/packs/resources/ResourceManager;)Lnet/minecraft/client/renderer/ShaderManager$Configs;",
+                        new CodeTransform() {
+                            @Override
+                            public void atStart(CodeBuilder code) {
+                                code.aload(0);
+                                code.invokestatic(SHADER_CACHE, "loadingConfigs", MethodTypeDesc.of(ConstantDescs.CD_void, resources));
+                                applied.run();
+                            }
+
+                            @Override
+                            public void accept(CodeBuilder code, CodeElement element) {
+                                if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.ARETURN) {
+                                    code.dup();
+                                    code.invokestatic(SHADER_CACHE, "loadedConfigs", MethodTypeDesc.of(ConstantDescs.CD_void, source));
+                                    applied.run();
+                                }
+                                code.with(element);
+                            }
+                        }));
+    }
+
+    /**
+     * Lets the shader cache answer {@code PipelineBuilder.generateBackendCreateInfo}, which compiles
+     * a pipeline's shaders to SPIR-V and works out its bindings, and see what vanilla compiles when
+     * it doesn't.
+     */
+    private static ClassPatch shaderCachePipelines() {
+        ClassDesc createInfo = ClassDesc.of("com.mojang.renderpearl.backend.api.BackendRenderPipeline$CreateInfo");
+        ClassDesc pipeline = ClassDesc.of("com.mojang.renderpearl.api.pipeline.RenderPipeline");
+        ClassDesc source = ClassDesc.of("com.mojang.renderpearl.api.pipeline.ShaderSource");
+        ClassDesc shaders = ClassDesc.of("it.unimi.dsi.fastutil.objects.ReferenceArrayList");
+        ClassDesc bindings = ClassDesc.of("it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap");
+        MethodTypeDesc method = MethodTypeDesc.of(createInfo, pipeline, source, shaders, bindings);
+        return new ClassPatch("com.mojang.renderpearl.frontend.shaders.PipelineBuilder", "compile pipelines from the shader cache",
+                applied -> inMethod("generateBackendCreateInfo", method.descriptorString(), new CodeTransform() {
+                    @Override
+                    public void atStart(CodeBuilder code) {
+                        Label vanilla = code.newLabel();
+                        code.aload(1);
+                        code.aload(2);
+                        code.aload(3);
+                        code.aload(4);
+                        code.invokestatic(SHADER_CACHE, "createInfo", method);
+                        code.dup();
+                        code.ifnull(vanilla);
+                        code.areturn();
+                        code.labelBinding(vanilla);
+                        code.pop();
+                        applied.run();
+                    }
+
+                    @Override
+                    public void accept(CodeBuilder code, CodeElement element) {
+                        if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.ARETURN) {
+                            code.aload(1);
+                            code.aload(2);
+                            code.aload(4);
+                            code.invokestatic(SHADER_CACHE, "created", MethodTypeDesc.of(createInfo, createInfo, pipeline, source, bindings));
+                            applied.run();
+                        }
+                        code.with(element);
+                    }
+                }));
+    }
+
+    /**
+     * Lets the shader cache answer {@code GlPipelineRecompiler.decompileShaders}, which turns a
+     * pipeline's SPIR-V back into GLSL for OpenGL, and see what vanilla makes when it doesn't.
+     */
+    private static ClassPatch shaderCacheGlsl() {
+        ClassDesc createInfo = ClassDesc.of("com.mojang.renderpearl.backend.api.BackendRenderPipeline$CreateInfo");
+        ClassDesc map = ClassDesc.of("java.util.Map");
+        return new ClassPatch("com.mojang.renderpearl.backend.opengl.GlPipelineRecompiler", "use GLSL from the shader cache",
+                applied -> inMethod("decompileShaders", MethodTypeDesc.of(map, createInfo).descriptorString(), new CodeTransform() {
+                    @Override
+                    public void atStart(CodeBuilder code) {
+                        Label vanilla = code.newLabel();
+                        code.aload(1);
+                        code.invokestatic(SHADER_CACHE, "decompiled", MethodTypeDesc.of(map, createInfo));
+                        code.dup();
+                        code.ifnull(vanilla);
+                        code.areturn();
+                        code.labelBinding(vanilla);
+                        code.pop();
+                        applied.run();
+                    }
+
+                    @Override
+                    public void accept(CodeBuilder code, CodeElement element) {
+                        if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.ARETURN) {
+                            code.aload(1);
+                            code.invokestatic(SHADER_CACHE, "decompiledShaders", MethodTypeDesc.of(map, map, createInfo));
+                            applied.run();
+                        }
+                        code.with(element);
+                    }
+                }));
+    }
+
+    /** Tells the shader cache the reload's pipelines are compiled, at the start of {@code ShaderManager.apply}, so it can save them. */
+    private static ClassPatch shaderCacheSaving() {
+        return new ClassPatch("net.minecraft.client.renderer.ShaderManager", "save shaders to the shader cache",
+                applied -> inMethod("apply", "(Lcom/mojang/renderpearl/api/device/GpuDevice;Lnet/minecraft/client/renderer/ShaderManager$PendingResults;)V",
+                        atStart(code -> {
+                            code.invokestatic(SHADER_CACHE, "reloaded", MethodTypeDesc.of(ConstantDescs.CD_void));
+                            applied.run();
+                        })));
     }
 
     /** The model cache's hooks, unless {@code -Dquench.modelCache=false} turns it off; see {@code ModelCache}. */
