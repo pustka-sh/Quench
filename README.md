@@ -104,7 +104,7 @@ That's 3,000 blocks and items, 3,000 textures, 9,000 classes and 600 Mixins, in 
 | `-Pbench.mods.items=N` | 5 | Items per mod |
 | `-Pbench.mods.classes=N` | 40 | Classes each mod loads as it starts |
 
-Measured on the same machine as above, 2026-11-07, client to the title screen, medians:
+Measured on the same machine as above, 2026-11-07, before the class cache, client to the title screen, medians:
 
 | | No mods | 200 mods |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ Almost all of what the mods add happens between Minecraft's `main` and the resou
 - **Their own code:** a fifth, registering blocks and items and running their classes' setup.
 - **Finding classes across 200 jars:** a tenth.
 
-Reading Minecraft's own classes from its compressed, signed jar is also about a seventh of the main thread's work before the reload, with or without mods. Serving classes from one uncompressed, memory-mapped file, as the transform cache does for the classes Quench patches, would cut both. Mixin's start used to seed SecureRandom on the main thread for its first random UUID, about 40 ms; Quench now seeds it on another thread as soon as it knows a mod uses Mixin.
+Reading Minecraft's own classes from its compressed, signed jar was also about a seventh of the main thread's work before the reload, with or without mods. The [transform cache](#transform-cache) now serves every class from one uncompressed, memory-mapped file instead, which cut the warm start with 200 mods to 9.94 s. Mixin's start used to seed SecureRandom on the main thread for its first random UUID, about 40 ms; Quench now seeds it on another thread as soon as it knows a mod uses Mixin.
 
 ## Using Tongs in a mod
 
@@ -247,7 +247,7 @@ The config is a standard Mixin config. Classes under `client` or `server` apply 
 - **No refmaps:** 26.x is unobfuscated, so Mixins target vanilla's real names and need no refmaps or annotation processor.
 - **Mixin starts only when needed:** only if some mod lists a config. Without one, startup doesn't pay for it.
 - **Patch order:** Mixins apply after Quench's own patches.
-- **Caching:** the transform cache holds only Quench's own patches for now, so Mixins are applied again on every launch.
+- **Caching:** the transform cache holds every class as it is before Mixin, and the Mixin classes themselves. Mixins are applied again on every launch, to classes that come from the cache.
 - **Mod ids in stack traces:** as Fabric Loader does, Quench tags each config with its mod's id. Methods a mod injects are then named for it, such as `handler$zza000$examplemod$onInit`, and a crash report can tell whose they are.
 
 The spec's [Mod API design](Minecraft%20Loader%20Spec.md#mod-api-design) explains why mods that use Mixins count as tied to one Minecraft version.
@@ -348,19 +348,36 @@ The launch right after the index is written is a little slower than later ones: 
 
 ### Transform cache
 
-Patched classes are cached between launches in `.quench/cache/transform/` inside the game directory, so a warm launch defines them straight from the cache without patching again. Classes the patches left unchanged are remembered too.
-- **Cache key:** a hash of the Java version, the game and loader jars, and every patch. Jars are fingerprinted by path, size and modification time, so any change starts a fresh cache.
-- **Storage:** each key has one packed file, memory-mapped so cached bytes stay in the OS page cache rather than on the heap.
-- **Saving:** new entries are saved when the game exits, into a new file renamed into place in one step, so a crash loses only that session's entries.
+Every class Quench's class loader defines is cached between launches in `.quench/cache/transform/` inside the game directory, as the loader defines it before Mixin: patched by Quench, or as it is in its jar. A warm launch defines each class straight from the cache. It doesn't look for the class in the jars, inflate it from a compressed jar, or patch it again. Mixin still applies Mixins to every class, every launch.
+- **Also cached:** the classes Mixin reads without defining them, such as the mods' Mixin classes, so Mixin gets them from the cache too. Classes none of the loader's jars have are noted as well, so a library class isn't looked for in every mod jar again.
+- **Cache key:** a hash of the Java version, the game, loader and mod jars, and every patch. Jars are fingerprinted by path, size and modification time, so any change starts a fresh cache.
+- **Storage:** each key has one uncompressed file, memory-mapped. Its index is a hash table that lookups read in place, so opening the cache takes 3–5 ms however many classes it holds. Classes are defined straight from the mapping, without copying their bytes onto the heap.
+- **Saving:** while the game runs, Quench only notes each new class's name and jar. When the game exits, it reads those classes back from their jars and writes them, with the cached ones, into a new file that's renamed into place in one step, so a crash loses only that session's entries. A launch that found no new classes writes nothing.
+- **Damage:** a file whose parts don't add up is ignored and rebuilt, and an entry that points outside its file counts as missing.
 - **Cleanup:** only the current key and the one before it are kept.
+
+Jars are also read without checking signatures, since Quench defines classes without signers anyway. Setting up the check for Minecraft's signed jar took about 175 ms on the first class read. Minecraft's own read of its `version.json` still sets it up, which costs about 120 ms just after its `main` starts.
+
+Measured on the same machine as the benchmarks, 2026-11-07, client to the title screen, medians. The profiles took turns, 5 warm runs each:
+
+| | No mods | 200 mods |
+| --- | --- | --- |
+| Before, caching only Quench's patches | 8.07 s | 10.63 s |
+| Every class cached | 7.55 s | 9.94 s |
+| Process start → Minecraft's `main` | 0.84 → 0.63 s | 1.14 → 0.94 s |
+| `main` → resource reload | 4.28 → 4.08 s | 6.48 → 5.87 s |
+| CPU time | 26.8 → 24.5 s | 34.5 → 32.6 s |
+| Cache file | 6,289 classes, 38 MB | 15,091 classes, 78 MB |
+| Saving it at exit: on the first launch, then on one that found 10 new classes | 0.4 s, then 50 ms | 0.85 s, then 100 ms |
+| Cold start (`-Pbench.cold=true`), 3 runs | 8.41 → 8.27 s | 10.82 → 10.71 s |
+
+The live heap didn't change. With the cache turned off, this version starts no faster than the one before it (8.19 s and 10.64 s): the signature check it no longer runs before Minecraft's `main` runs just after it instead. So the whole warm gain is the cache's. Launches with `-Dquench.transformCache.verify=true` read and patch every class anyway; with and without mods, they found every cached class identical to a fresh read.
 
 | System property | What it does |
 | --- | --- |
 | `-Dquench.transformCache=false` | Turns the cache off |
 | `-Dquench.transformCache.fullHash=true` | Fingerprints jars by SHA-256 instead of size and modification time |
-| `-Dquench.transformCache.verify=true` | Patches every class anyway and logs any cached bytes that differ |
-
-With today's handful of patches, the cache makes no measurable difference to startup. It's there for when mods add many more.
+| `-Dquench.transformCache.verify=true` | Reads and patches every class anyway, and logs any cached class that differs |
 
 ### Atlas cache
 

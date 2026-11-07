@@ -1,5 +1,6 @@
 package sh.pustka.quench.launch.mixin;
 
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -23,17 +24,26 @@ public final class MixinSupport {
     public record Config(String file, String modId, String modName) {
     }
 
+    /** Where Mixin reads classes from: a class's bytes as they are in its jar, or null if there's no such class. */
+    @FunctionalInterface
+    public interface ClassBytes {
+        byte[] read(String className) throws ClassNotFoundException, IOException;
+    }
+
     private MixinSupport() {
     }
 
     /**
      * @param gameLoader where game and mod classes and Mixin configs come from
      * @param isLoaded   whether the game class loader has already defined a class
+     * @param classBytes where Mixin reads the classes it needs without loading them
      * @param side       "client" or "server", which picks each config's client or server mixins
      */
-    public static ClassProcessor start(ClassLoader gameLoader, Predicate<String> isLoaded, String side, List<Config> configs) {
+    public static ClassProcessor start(ClassLoader gameLoader, Predicate<String> isLoaded, ClassBytes classBytes, String side,
+            List<Config> configs) {
         QuenchMixinService.gameLoader = gameLoader;
         QuenchMixinService.isLoaded = isLoaded;
+        QuenchMixinService.classBytes = classBytes;
         QuenchMixinService.side = side.equals("client") ? "CLIENT" : "SERVER";
 
         MixinBootstrap.init();

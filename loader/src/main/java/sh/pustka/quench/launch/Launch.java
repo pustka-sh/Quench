@@ -126,7 +126,7 @@ final class Launch {
             return;
         }
         LOGGER.info("Starting Mixin for {} {}", configs.size(), configs.size() == 1 ? "config" : "configs");
-        classLoader.process(MixinSupport.start(classLoader, classLoader::hasLoaded, side, configs));
+        classLoader.process(MixinSupport.start(classLoader, classLoader::hasLoaded, classLoader::originalBytes, side, configs));
     }
 
     /** Gives the mod list to the game side's Mods class, using only JDK types since it lives in another class loader. */

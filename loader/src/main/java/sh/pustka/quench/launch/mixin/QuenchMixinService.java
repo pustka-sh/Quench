@@ -39,6 +39,7 @@ import org.spongepowered.asm.util.ReEntranceLock;
 public final class QuenchMixinService implements IMixinService, IClassProvider, IClassBytecodeProvider, ITransformerProvider, IClassTracker {
     static volatile ClassLoader gameLoader;
     static volatile Predicate<String> isLoaded = name -> false;
+    static volatile MixinSupport.ClassBytes classBytes = name -> null;
     static volatile String side = "CLIENT";
     static volatile IMixinTransformer transformer;
 
@@ -196,7 +197,8 @@ public final class QuenchMixinService implements IMixinService, IClassProvider, 
         return Class.forName(name, initialize, QuenchMixinService.class.getClassLoader());
     }
 
-    // IClassBytecodeProvider: the class as it is in its jar, before Quench's patches or any Mixin
+    // IClassBytecodeProvider: the class as it is in its jar, before Quench's patches or any Mixin,
+    // which the transform cache can serve without opening the jar
 
     @Override
     public ClassNode getClassNode(String name) throws ClassNotFoundException, IOException {
@@ -210,15 +212,13 @@ public final class QuenchMixinService implements IMixinService, IClassProvider, 
 
     @Override
     public ClassNode getClassNode(String name, boolean runTransformers, int readerFlags) throws ClassNotFoundException, IOException {
-        String path = name.replace('.', '/') + ".class";
-        try (InputStream in = gameLoader.getResourceAsStream(path)) {
-            if (in == null) {
-                throw new ClassNotFoundException(name);
-            }
-            ClassNode node = new ClassNode();
-            new ClassReader(in.readAllBytes()).accept(node, readerFlags);
-            return node;
+        byte[] bytes = classBytes.read(name.replace('/', '.'));
+        if (bytes == null) {
+            throw new ClassNotFoundException(name);
         }
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, readerFlags);
+        return node;
     }
 
     // ITransformerProvider: Quench has no other transformer system for Mixin to cooperate with

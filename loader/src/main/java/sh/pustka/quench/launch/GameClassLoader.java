@@ -6,10 +6,12 @@ import java.io.UncheckedIOException;
 import java.net.JarURLConnection;
 import java.net.MalformedURLException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
+import java.nio.file.Path;
 import java.security.CodeSigner;
 import java.security.CodeSource;
 import java.util.ArrayList;
@@ -21,6 +23,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.jar.JarFile;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,7 +35,9 @@ import org.slf4j.LoggerFactory;
  * Libraries, the JDK and Quench's launch code still come from the parent.
  *
  * <p>Classes are defined without signers. The client jar is signed by Mojang, and mixing
- * patched (unsigned) and original (signed) classes in one package is rejected by the JVM.
+ * patched (unsigned) and original (signed) classes in one package is rejected by the JVM. So
+ * jars are read without checking signatures either, and with the {@link TransformCache} warm,
+ * mostly not read at all.
  */
 final class GameClassLoader extends URLClassLoader {
     private static final Logger LOGGER = LoggerFactory.getLogger("Quench");
@@ -48,6 +54,8 @@ final class GameClassLoader extends URLClassLoader {
     private final TransformCache cache;
     private final boolean verifyCache;
     private final Map<String, CodeSource> codeSources = new ConcurrentHashMap<>();
+    /** This loader's own jars, by URL, opened without checking signatures. */
+    private final Map<String, JarFile> jars = new ConcurrentHashMap<>();
     private final Set<JarFile> openedJars = ConcurrentHashMap.newKeySet();
     private volatile ClassProcessor processor;
 
@@ -119,60 +127,100 @@ final class GameClassLoader extends URLClassLoader {
 
     /**
      * Defines the class if it lives in one of this loader's own jars or the processor generates it,
-     * or returns null.
+     * or returns null. A class the transform cache has is defined from there without looking in
+     * the jars at all, and one it knows is elsewhere goes to the parent without looking either.
      */
     private Class<?> defineGameClass(String name) throws ClassNotFoundException {
+        ClassProcessor processor = this.processor;
+        TransformCache.Entry cached = cache.get(name);
+        if (cached != null && !verifyCache) {
+            return cached instanceof TransformCache.Stored stored ? define(name, stored.bytes(), stored.source(), processor) : generated(name, processor);
+        }
+
         String path = name.replace('.', '/') + ".class";
         URL url = findResource(path);
-        ClassProcessor processor = this.processor;
         if (url == null) {
-            // Mixin generates some classes, such as argument holders, that exist in no jar
-            byte[] generated = processor == null ? null : processor.generate(name);
-            if (generated == null) {
-                return null;
+            if (cached == null) {
+                cache.putElsewhere(name);
+            } else if (!(cached instanceof TransformCache.Elsewhere)) {
+                LOGGER.warn("Transform cache had {} though no jar has it any more", name);
+                cache.putElsewhere(name);
             }
-            definePackageOf(name);
-            return defineClass(name, generated, 0, generated.length, (CodeSource) null);
+            return generated(name, processor);
         }
 
-        definePackageOf(name);
-        CodeSource source = codeSources.computeIfAbsent(codeSourceOf(url, path).toString(),
-                location -> new CodeSource(toUrl(location), (CodeSigner[]) null));
-        Object patched = patched(name, url);
-        if (processor == null) {
-            return patched instanceof ByteBuffer cached
-                    // Straight from the mapped cache file; the bytes never land on the heap
-                    ? defineClass(name, cached.duplicate(), source)
-                    : defineClass(name, (byte[]) patched, 0, ((byte[]) patched).length, source);
-        }
-        // The cache holds only Quench's patches; Mixin runs on top of them every launch
-        byte[] bytes = patched instanceof ByteBuffer cached ? toArray(cached) : (byte[]) patched;
-        byte[] processed = processor.process(name, bytes);
-        return defineClass(name, processed, 0, processed.length, source);
-    }
-
-    /** The class after Quench's own patches: a cached buffer, or bytes read and patched now. */
-    private Object patched(String name, URL url) throws ClassNotFoundException {
-        if (!transformer.targets(name)) {
-            return read(url, name);
-        }
-        TransformCache.Entry cached = cache.get(name);
-        if (cached instanceof TransformCache.Patched patched && !verifyCache) {
-            return patched.bytes();
-        }
-        byte[] original = read(url, name);
-        if (cached instanceof TransformCache.Unchanged && !verifyCache) {
-            return original;
-        }
-        byte[] bytes = transformer.transform(name, original);
+        URL source = codeSourceOf(url, path);
+        byte[] original = read(url, path, name);
+        byte[] bytes = transformer.targets(name) ? transformer.transform(name, original) : original;
         byte[] patched = bytes == original ? null : bytes;
         if (cached == null) {
-            cache.put(name, patched);
-        } else if (!matches(cached, patched)) {
-            LOGGER.warn("Transform cache held stale bytes for {}; using freshly patched ones", name);
-            cache.put(name, patched);
+            cache.putFound(name, source, path, patched);
+        } else if (!matches(cached, source, bytes, patched != null)) {
+            LOGGER.warn("Transform cache held stale bytes for {}; using fresh ones", name);
+            cache.putFound(name, source, path, patched);
         }
-        return bytes;
+        return define(name, bytes, source, processor);
+    }
+
+    /**
+     * Defines a class from its bytes before Mixin: a buffer from the mapped cache file, or an array.
+     * Mixin, when it runs, sees every class, on top of Quench's patches, every launch.
+     */
+    private Class<?> define(String name, Object bytes, URL source, ClassProcessor processor) {
+        definePackageOf(name);
+        CodeSource codeSource = codeSources.computeIfAbsent(source.toString(), location -> new CodeSource(source, (CodeSigner[]) null));
+        if (processor == null) {
+            return bytes instanceof ByteBuffer cached
+                    // Straight from the mapped cache file; the bytes never land on the heap
+                    ? defineClass(name, cached.duplicate(), codeSource)
+                    : defineClass(name, (byte[]) bytes, 0, ((byte[]) bytes).length, codeSource);
+        }
+        byte[] processed = processor.process(name, bytes instanceof ByteBuffer cached ? toArray(cached) : (byte[]) bytes);
+        return defineClass(name, processed, 0, processed.length, codeSource);
+    }
+
+    /**
+     * A class's bytes as they are in its jar, before Quench's patches or Mixin, or null if neither
+     * this loader's jars nor the parent have it. Mixin reads classes this way without defining
+     * them: its Mixin classes, and classes whose hierarchy it checks. The cache serves those it
+     * holds as found, and records the rest for the next launch, except classes Quench patches,
+     * whose entry has to come from defining them.
+     */
+    byte[] originalBytes(String name) throws ClassNotFoundException, IOException {
+        String path = name.replace('.', '/') + ".class";
+        if (!isParentOnly(name)) {
+            TransformCache.Entry cached = cache.get(name);
+            if (!verifyCache && cached instanceof TransformCache.Stored stored && !stored.patched()) {
+                return toArray(stored.bytes());
+            }
+            if (verifyCache || !(cached instanceof TransformCache.Elsewhere)) {
+                URL url = findResource(path);
+                if (url != null) {
+                    byte[] bytes = read(url, path, name);
+                    if (cached == null && !transformer.targets(name)) {
+                        cache.putRead(name, codeSourceOf(url, path), path);
+                    }
+                    return bytes;
+                }
+                if (cached == null) {
+                    cache.putRead(name, null, path);
+                }
+            }
+        }
+        // A library's or the JDK's
+        try (InputStream in = getParent().getResourceAsStream(path)) {
+            return in == null ? null : in.readAllBytes();
+        }
+    }
+
+    /** A class in none of the jars: one Mixin generates, such as an argument holder, or null for the parent's. */
+    private Class<?> generated(String name, ClassProcessor processor) {
+        byte[] generated = processor == null ? null : processor.generate(name);
+        if (generated == null) {
+            return null;
+        }
+        definePackageOf(name);
+        return defineClass(name, generated, 0, generated.length, (CodeSource) null);
     }
 
     private void definePackageOf(String className) {
@@ -196,8 +244,22 @@ final class GameClassLoader extends URLClassLoader {
         return bytes;
     }
 
-    private byte[] read(URL url, String name) throws ClassNotFoundException {
+    /**
+     * A class's bytes from where {@link #findResource} found it. Jars are read through this loader's
+     * own handles, opened without checking signatures: the classes are defined without signers
+     * anyway, and setting up the check for Minecraft's signed jar takes about 175 ms.
+     */
+    private byte[] read(URL url, String path, String name) throws ClassNotFoundException {
         try {
+            if (url.getProtocol().equals("jar")) {
+                JarFile jar = jar(codeSourceOf(url, path));
+                ZipEntry entry = jar.getEntry(path);
+                if (entry != null) {
+                    try (InputStream in = jar.getInputStream(entry)) {
+                        return in.readAllBytes();
+                    }
+                }
+            }
             URLConnection connection = url.openConnection();
             try (InputStream in = connection.getInputStream()) {
                 if (connection instanceof JarURLConnection jar) {
@@ -206,29 +268,59 @@ final class GameClassLoader extends URLClassLoader {
                 }
                 return in.readAllBytes();
             }
-        } catch (IOException e) {
+        } catch (IOException | UncheckedIOException e) {
             throw new ClassNotFoundException(name, e);
         }
     }
 
+    /**
+     * One of this loader's jars, opened once, as the class path opens jars (so a multi-release jar
+     * gives the same version of a class) but without checking signatures.
+     */
+    private JarFile jar(URL source) {
+        return jars.computeIfAbsent(source.toString(), location -> {
+            try {
+                return new JarFile(Path.of(source.toURI()).toFile(), false, ZipFile.OPEN_READ, JarFile.runtimeVersion());
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            } catch (URISyntaxException | IllegalArgumentException e) {
+                throw new UncheckedIOException(new IOException("Not a jar on disk: " + source, e));
+            }
+        });
+    }
+
     @Override
     public void close() throws IOException {
+        IOException failure = null;
         try {
             super.close();
-        } finally {
-            for (JarFile jar : openedJars) {
+        } catch (IOException e) {
+            failure = e;
+        }
+        List<JarFile> all = new ArrayList<>(openedJars);
+        all.addAll(jars.values());
+        openedJars.clear();
+        jars.clear();
+        for (JarFile jar : all) {
+            try {
                 jar.close();
+            } catch (IOException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
             }
-            openedJars.clear();
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 
-    /** Whether a cached entry equals a fresh result, where null means "unchanged". */
-    private static boolean matches(TransformCache.Entry cached, byte[] patched) {
-        if (cached instanceof TransformCache.Patched entry) {
-            return patched != null && entry.bytes().duplicate().equals(ByteBuffer.wrap(patched));
-        }
-        return patched == null;
+    /** Whether a cached entry is what's in the jars now: the same source, bytes and patching. */
+    private static boolean matches(TransformCache.Entry cached, URL source, byte[] bytes, boolean patched) {
+        return cached instanceof TransformCache.Stored stored && stored.patched() == patched
+                && stored.source().toString().equals(source.toString()) && stored.bytes().duplicate().equals(ByteBuffer.wrap(bytes));
     }
 
     /** The jar or directory a resource URL points into. */
