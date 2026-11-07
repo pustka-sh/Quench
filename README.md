@@ -6,7 +6,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases are cached between launches. There's no mod API yet beyond entrypoints.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases and models are cached between launches. There's no mod API yet beyond entrypoints.
 
 ## What's here
 
@@ -337,12 +337,42 @@ Measured on the same machine as the benchmarks, 5 launches each, through `:bench
 | Resource reload, with 4,000 extra block textures | 1.43 s | 1.31 s |
 | Atlas loading CPU time, vanilla's assets | 2.1–2.8 s | 1.0–1.3 s |
 
-The gain is small because vanilla already decodes sprites across every core, alongside model loading. What's left is model baking, shader compiling and, on the render thread, uploading the atlases. Minecraft 26.3 composes each atlas on the GPU, from a texture per sprite, and that took 130 ms for vanilla's atlases and 280 ms with the extra textures. Caching baked models and compiled shaders, and uploading cached atlases directly, are still to do.
+The gain is small because vanilla already decodes sprites across every core, alongside model loading. What's left is model baking, shader compiling and, on the render thread, uploading the atlases. Minecraft 26.3 composes each atlas on the GPU, from a texture per sprite, and that took 130 ms for vanilla's atlases and 280 ms with the extra textures. Baked models are cached now ([Model cache](#model-cache)). Caching compiled shaders, and uploading cached atlases directly, are still to do.
 
 | System property | What it does |
 | --- | --- |
 | `-Dquench.atlasCache=false` | Turns the atlas cache off and patches none of it in |
 | `-Dquench.atlasCache.verify=true` | Builds every atlas both ways and logs whether they match |
+
+### Model cache
+
+Loading models means reading every block model's JSON, working out which models need which, grouping block states that look alike, and baking each model into quads. Most of that gives the same answer every launch until a resource pack or mod changes, so the client keeps it in `.quench/cache/models/` inside the game directory, about 9 MB for vanilla's models:
+- **Parsed block models:** all 4,194 of them, so the JSON files aren't opened or parsed again.
+- **Baked geometry:** the quads of each block model in each rotation, and of each layer of each generated item model, keyed the way vanilla keys and shares its own bakes.
+- **Block groups:** which block states look alike, which tells the game what to redraw when a block changes.
+
+How it's used and checked:
+- **Warm launches:** vanilla's own code still reads the blockstate and item definitions, works out which models they need, and puts every block and item model together, with the cached parts in place of parsing and baking. Models of other kinds, such as a mod's own, are made as usual.
+- **Identical output:** cached models are rebuilt with vanilla's constructors, in vanilla's order, sharing what vanilla shares. `-Dquench.modelCache.verify=true` builds everything both ways and compares. On vanilla's assets, all 4,194 parsed models, the groups of all 35,725 block states, 7,928 block geometries and 1,052 item layers match.
+- **The one exception:** vanilla bakes a generated item's side faces in a different order every launch, because it collects them in a hash set. Those are compared as the same quads in any order.
+- **Cache key:** the game version, the mods, the mipmap level, and the same pack fingerprints as the atlas cache.
+- **Sprites:** cached geometry is only used if every sprite it uses is at the same place in its atlas. Geometry that uses the missing texture isn't cached, so vanilla still reports missing textures every launch.
+- **Cleanup:** the current entry and the one before are kept.
+
+Measured on the same machine through `:bench`'s harness with the example mod, 4 launches each, medians:
+
+| | Cache off | Cache on |
+| --- | --- | --- |
+| Model loading CPU time, 3 worker threads | 1.29 s | 0.83 s |
+| Resource reload, 3 worker threads | 1.39 s | 1.30 s |
+| Resource reload, 15 worker threads | 1.25 s | 1.21 s |
+
+With 15 worker threads, models were the last part of the reload to be ready: about 0.75 s in, when the shaders were done at 0.54 s. With the cache, they're ready at about 0.64 s. `-Dmax.bg.threads=3` stands in for a machine with fewer cores, where the reload is short of CPU rather than waiting on one chain. Most of the model loading left is parsing the blockstate and item definitions, which the cache doesn't cover yet, and putting models together from the cached parts.
+
+| System property | What it does |
+| --- | --- |
+| `-Dquench.modelCache=false` | Turns the model cache off and patches none of it in |
+| `-Dquench.modelCache.verify=true` | Builds every model both ways and logs whether they match |
 
 Today Quench makes these changes:
 - It registers its own content and runs `main` entrypoints just before the built-in registries freeze.
@@ -355,6 +385,7 @@ Today Quench makes these changes:
 - It adds Quench's own commands, such as `/quench leftovers`.
 - It loads mods' assets and data as built-in packs.
 - It lets the atlas cache record each sprite as it's made, and build atlases from its cache.
+- It lets the model cache answer block model parsing, block grouping and geometry baking, and save what the game made.
 - It works out which mod each crash report points at, and names it at the top of the report.
 - It shows Quench's crash window as the client exits from a crash.
 - It reports the client brand as `quench`.

@@ -27,6 +27,7 @@ final class GamePatches {
     private static final ClassDesc QUENCH_COMMANDS = ClassDesc.of("sh.pustka.quench.impl.QuenchCommands");
     private static final ClassDesc MOD_PACKS = ClassDesc.of("sh.pustka.quench.impl.packs.ModPacks");
     private static final ClassDesc ATLAS_CACHE = ClassDesc.of("sh.pustka.quench.impl.client.AtlasCache");
+    private static final ClassDesc MODEL_CACHE = ClassDesc.of("sh.pustka.quench.impl.client.ModelCache");
     private static final ClassDesc QUENCH_CRASHES = ClassDesc.of("sh.pustka.quench.impl.crash.QuenchCrashes");
     private static final ClassDesc ANNEAL = ClassDesc.of("sh.pustka.quench.impl.anneal.Anneal");
     private static final ClassDesc ITEM_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.ItemPlaceholders");
@@ -44,8 +45,166 @@ final class GamePatches {
         patches.add(crashWindow());
         patches.addAll(anneal());
         patches.addAll(atlasCache());
+        patches.addAll(modelCache());
         patches.addAll(List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen()));
         return List.copyOf(patches);
+    }
+
+    /** The model cache's hooks, unless {@code -Dquench.modelCache=false} turns it off; see {@code ModelCache}. */
+    private static List<ClassPatch> modelCache() {
+        if ("false".equalsIgnoreCase(System.getProperty("quench.modelCache"))) {
+            return List.of();
+        }
+        return List.of(modelCacheParsing(), modelCacheGroups(), modelCacheAtlases(), modelCacheGeometry(), modelCacheItemLayers(), modelCacheSaving());
+    }
+
+    /**
+     * Lets the model cache answer {@code ModelManager.loadBlockModels}, which starts each reload's
+     * model loading: a future it returns is returned, and null lets vanilla parse the models.
+     */
+    private static ClassPatch modelCacheParsing() {
+        MethodTypeDesc method = MethodTypeDesc.of(ClassDesc.of("java.util.concurrent.CompletableFuture"),
+                ClassDesc.of("net.minecraft.server.packs.resources.ResourceManager"), ClassDesc.of("java.util.concurrent.Executor"));
+        return new ClassPatch("net.minecraft.client.resources.model.ModelManager", "load block models from the model cache",
+                applied -> inMethod("loadBlockModels", method.descriptorString(), atStart(code -> {
+                    Label vanilla = code.newLabel();
+                    code.aload(0);
+                    code.aload(1);
+                    code.invokestatic(MODEL_CACHE, "loadBlockModels", method);
+                    code.dup();
+                    code.ifnull(vanilla);
+                    code.areturn();
+                    code.labelBinding(vanilla);
+                    code.pop();
+                    applied.run();
+                })));
+    }
+
+    /**
+     * Lets the model cache answer {@code ModelGroupCollector.build}, which works out which block
+     * states look alike, and see what vanilla works out when it doesn't.
+     */
+    private static ClassPatch modelCacheGroups() {
+        ClassDesc groups = ClassDesc.of("it.unimi.dsi.fastutil.objects.Object2IntMap");
+        MethodTypeDesc method = MethodTypeDesc.of(groups, ClassDesc.of("net.minecraft.client.color.block.BlockColors"),
+                ClassDesc.of("net.minecraft.client.resources.model.BlockStateModelLoader$LoadedModels"));
+        return new ClassPatch("net.minecraft.client.resources.model.ModelGroupCollector", "keep block groups in the model cache",
+                applied -> inMethod("build", method.descriptorString(), new CodeTransform() {
+                    @Override
+                    public void atStart(CodeBuilder code) {
+                        Label vanilla = code.newLabel();
+                        code.aload(0);
+                        code.aload(1);
+                        code.invokestatic(MODEL_CACHE, "modelGroups", method);
+                        code.dup();
+                        code.ifnull(vanilla);
+                        code.areturn();
+                        code.labelBinding(vanilla);
+                        code.pop();
+                        applied.run();
+                    }
+
+                    @Override
+                    public void accept(CodeBuilder code, CodeElement element) {
+                        if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.ARETURN) {
+                            code.invokestatic(MODEL_CACHE, "builtModelGroups", MethodTypeDesc.of(groups, groups));
+                            applied.run();
+                        }
+                        code.with(element);
+                    }
+                }));
+    }
+
+    /** Hands the model cache the block and item atlases, at the start of {@code ModelManager.loadModels}, before anything is baked. */
+    private static ClassPatch modelCacheAtlases() {
+        ClassDesc preparations = ClassDesc.of("net.minecraft.client.renderer.texture.SpriteLoader$Preparations");
+        MethodTypeDesc method = MethodTypeDesc.of(ClassDesc.of("java.util.concurrent.CompletableFuture"), preparations, preparations,
+                ClassDesc.of("net.minecraft.client.resources.model.ModelBakery"), ClassDesc.of("net.minecraft.client.renderer.block.LoadedBlockModels"),
+                ClassDesc.of("it.unimi.dsi.fastutil.objects.Object2IntMap"), ClassDesc.of("net.minecraft.client.model.geom.EntityModelSet"),
+                ClassDesc.of("java.util.concurrent.Executor"));
+        return new ClassPatch("net.minecraft.client.resources.model.ModelManager", "check the model cache's sprites against the atlases",
+                applied -> inMethod("loadModels", method.descriptorString(), atStart(code -> {
+                    code.aload(0);
+                    code.aload(1);
+                    code.invokestatic(MODEL_CACHE, "atlases", MethodTypeDesc.of(ConstantDescs.CD_void, preparations, preparations));
+                    applied.run();
+                })));
+    }
+
+    /**
+     * Sends a resolved model's geometry bakes through the model cache: the calls to
+     * {@code UnbakedGeometry.bake} inside vanilla's own cache of one bake per model and rotation,
+     * so the quads stay shared the way vanilla shares them.
+     */
+    private static ClassPatch modelCacheGeometry() {
+        String bake = "(Lnet/minecraft/client/resources/model/sprite/TextureSlots;Lnet/minecraft/client/resources/model/ModelBaker;"
+                + "Lnet/minecraft/client/renderer/block/dispatch/ModelState;Lnet/minecraft/client/resources/model/ModelDebugName;)"
+                + "Lnet/minecraft/client/resources/model/geometry/QuadCollection;";
+        return new ClassPatch("net.minecraft.client.resources.model.ModelDiscovery$ModelWrapper", "bake block geometry from the model cache",
+                applied -> ClassTransform.transformingMethodBodies((code, element) -> {
+                    if (isCall(element, "net/minecraft/client/resources/model/geometry/UnbakedGeometry", "bake", bake)) {
+                        // The receiver becomes the first argument, so the operand stack is unchanged
+                        code.invokestatic(MODEL_CACHE, "bake", MethodTypeDesc.ofDescriptor("(Lnet/minecraft/client/resources/model/geometry/UnbakedGeometry;" + bake.substring(1)));
+                        applied.run();
+                    } else {
+                        code.with(element);
+                    }
+                }));
+    }
+
+    /**
+     * Lets the model cache answer {@code ItemModelGenerator.ItemLayerKey.compute}, which bakes one
+     * layer of a generated item model, and see what vanilla bakes when it doesn't.
+     */
+    private static ClassPatch modelCacheItemLayers() {
+        ClassDesc key = ClassDesc.of("net.minecraft.client.resources.model.cuboid.ItemModelGenerator$ItemLayerKey");
+        ClassDesc material = ClassDesc.of("net.minecraft.client.resources.model.sprite.Material$Baked");
+        ClassDesc state = ClassDesc.of("net.minecraft.client.renderer.block.dispatch.ModelState");
+        ClassDesc baker = ClassDesc.of("net.minecraft.client.resources.model.ModelBaker");
+        ClassDesc quads = ClassDesc.of("net.minecraft.client.resources.model.geometry.QuadCollection");
+        Consumer<CodeBuilder> loadKey = code -> {
+            code.aload(0);
+            code.getfield(key, "material", material);
+            code.aload(0);
+            code.getfield(key, "modelState", state);
+            code.aload(0);
+            code.getfield(key, "layerIndex", ConstantDescs.CD_int);
+            code.aload(1);
+        };
+        return new ClassPatch("net.minecraft.client.resources.model.cuboid.ItemModelGenerator$ItemLayerKey", "bake item layers from the model cache",
+                applied -> inMethod("compute", MethodTypeDesc.of(quads, baker).descriptorString(), new CodeTransform() {
+                    @Override
+                    public void atStart(CodeBuilder code) {
+                        Label vanilla = code.newLabel();
+                        loadKey.accept(code);
+                        code.invokestatic(MODEL_CACHE, "itemLayer", MethodTypeDesc.of(quads, material, state, ConstantDescs.CD_int, baker));
+                        code.dup();
+                        code.ifnull(vanilla);
+                        code.areturn();
+                        code.labelBinding(vanilla);
+                        code.pop();
+                        applied.run();
+                    }
+
+                    @Override
+                    public void accept(CodeBuilder code, CodeElement element) {
+                        if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.ARETURN) {
+                            loadKey.accept(code);
+                            code.invokestatic(MODEL_CACHE, "bakedItemLayer", MethodTypeDesc.of(quads, quads, material, state, ConstantDescs.CD_int, baker));
+                            applied.run();
+                        }
+                        code.with(element);
+                    }
+                }));
+    }
+
+    /** Tells the model cache the models are built, at the start of {@code ModelManager.apply}, so it can save them. */
+    private static ClassPatch modelCacheSaving() {
+        return new ClassPatch("net.minecraft.client.resources.model.ModelManager", "save models to the model cache",
+                applied -> inMethod("apply", "(Lnet/minecraft/client/resources/model/ModelManager$ReloadState;)V", atStart(code -> {
+                    code.invokestatic(MODEL_CACHE, "reloaded", MethodTypeDesc.of(ConstantDescs.CD_void));
+                    applied.run();
+                })));
     }
 
     /** The atlas cache's hooks, unless {@code -Dquench.atlasCache=false} turns it off; see {@code AtlasCache}. */
