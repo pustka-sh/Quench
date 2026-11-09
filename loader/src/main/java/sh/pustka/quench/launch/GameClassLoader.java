@@ -11,6 +11,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.CodeSigner;
 import java.security.CodeSource;
@@ -19,6 +20,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,7 +41,7 @@ import org.slf4j.LoggerFactory;
  * jars are read without checking signatures either, and with the {@link TransformCache} warm,
  * mostly not read at all.
  */
-final class GameClassLoader extends URLClassLoader {
+final class GameClassLoader extends URLClassLoader implements GameAccess {
     private static final Logger LOGGER = LoggerFactory.getLogger("Quench");
     private static final List<String> PARENT_ONLY = List.of(
             "java.", "javax.", "jdk.", "sun.", "com.sun.", "org.xml.", "org.w3c.", "sh.pustka.quench.launch.",
@@ -54,9 +56,11 @@ final class GameClassLoader extends URLClassLoader {
     private final TransformCache cache;
     private final boolean verifyCache;
     private final Map<String, CodeSource> codeSources = new ConcurrentHashMap<>();
-    /** This loader's own jars, by URL, opened without checking signatures. */
-    private final Map<String, JarFile> jars = new ConcurrentHashMap<>();
+    /** This loader's own jars, opened without checking signatures as they're first read. */
+    private final Map<Path, JarFile> jars = new ConcurrentHashMap<>();
     private final Set<JarFile> openedJars = ConcurrentHashMap.newKeySet();
+    /** The jars and folders among this loader's URLs, for telling whether a resource is in one of them. */
+    private final Set<Path> ownSources;
     private volatile ClassProcessor processor;
 
     GameClassLoader(URL[] urls, ClassLoader parent, List<ClassPatch> patches) {
@@ -69,6 +73,14 @@ final class GameClassLoader extends URLClassLoader {
         this.transformer = new Transformer(patches, this);
         this.cache = cache;
         this.verifyCache = verifyCache;
+        Set<Path> own = new HashSet<>();
+        for (URL url : urls) {
+            Path file = fileOf(url);
+            if (file != null) {
+                own.add(file);
+            }
+        }
+        this.ownSources = own;
     }
 
     @Override
@@ -106,6 +118,77 @@ final class GameClassLoader extends URLClassLoader {
         return Collections.enumeration(urls);
     }
 
+    /**
+     * Finds the resource as usual, the parent first, but reads one in this loader's own jars
+     * through the loader's handle on that jar, without checking signatures. Minecraft reads its
+     * version.json this way as it starts, and the usual way, through a jar: URL, that one read set
+     * up the signature check for Minecraft's jar: about 120 ms.
+     */
+    @Override
+    public InputStream getResourceAsStream(String name) {
+        URL url = getResource(name);
+        if (url == null) {
+            return null;
+        }
+        Path own = ownJarOf(url, name);
+        if (own != null) {
+            try {
+                JarFile jar = jar(own);
+                ZipEntry entry = jar.getEntry(name);
+                if (entry != null) {
+                    return jar.getInputStream(entry);
+                }
+            } catch (IOException | UncheckedIOException e) {
+                // Read it the usual way, below
+            }
+        }
+        try {
+            URLConnection connection = url.openConnection();
+            InputStream in = connection.getInputStream();
+            if (connection instanceof JarURLConnection jar) {
+                // As URLClassLoader does: Java shares and caches these jars, so close() closes them
+                openedJars.add(jar.getJarFile());
+            }
+            return in;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** The jar a jar: URL points into, if it's one of this loader's own, or null. */
+    private Path ownJarOf(URL url, String name) {
+        if (!url.getProtocol().equals("jar")) {
+            return null;
+        }
+        try {
+            Path file = fileOf(codeSourceOf(url, name));
+            return file != null && ownSources.contains(file) ? file : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Opens a file in one of this loader's own jars or folders, looking nowhere else. Mixin's
+     * service reads each mod's config from that mod's jar this way, instead of searching the
+     * whole class path for it.
+     */
+    @Override
+    public InputStream open(Path source, String name) throws IOException {
+        Path fileName = source.getFileName();
+        if (fileName == null || !fileName.toString().toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            Path file = source.resolve(name);
+            return Files.isRegularFile(file) ? Files.newInputStream(file) : null;
+        }
+        try {
+            JarFile jar = jar(source.toAbsolutePath().normalize());
+            ZipEntry entry = jar.getEntry(name);
+            return entry == null ? null : jar.getInputStream(entry);
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
+    }
+
     private static boolean isParentOnly(String name) {
         for (String prefix : PARENT_ONLY) {
             if (name.startsWith(prefix)) {
@@ -121,7 +204,8 @@ final class GameClassLoader extends URLClassLoader {
     }
 
     /** Whether this loader has already defined the class. */
-    boolean hasLoaded(String name) {
+    @Override
+    public boolean hasLoaded(String name) {
         return findLoadedClass(name) != null;
     }
 
@@ -186,7 +270,8 @@ final class GameClassLoader extends URLClassLoader {
      * holds as found, and records the rest for the next launch, except classes Quench patches,
      * whose entry has to come from defining them.
      */
-    byte[] originalBytes(String name) throws ClassNotFoundException, IOException {
+    @Override
+    public byte[] originalBytes(String name) throws ClassNotFoundException, IOException {
         String path = name.replace('.', '/') + ".class";
         if (!isParentOnly(name)) {
             TransformCache.Entry cached = cache.get(name);
@@ -251,8 +336,9 @@ final class GameClassLoader extends URLClassLoader {
      */
     private byte[] read(URL url, String path, String name) throws ClassNotFoundException {
         try {
-            if (url.getProtocol().equals("jar")) {
-                JarFile jar = jar(codeSourceOf(url, path));
+            Path file = url.getProtocol().equals("jar") ? fileOf(codeSourceOf(url, path)) : null;
+            if (file != null) {
+                JarFile jar = jar(file);
                 ZipEntry entry = jar.getEntry(path);
                 if (entry != null) {
                     try (InputStream in = jar.getInputStream(entry)) {
@@ -277,16 +363,26 @@ final class GameClassLoader extends URLClassLoader {
      * One of this loader's jars, opened once, as the class path opens jars (so a multi-release jar
      * gives the same version of a class) but without checking signatures.
      */
-    private JarFile jar(URL source) {
-        return jars.computeIfAbsent(source.toString(), location -> {
+    private JarFile jar(Path file) {
+        return jars.computeIfAbsent(file, path -> {
             try {
-                return new JarFile(Path.of(source.toURI()).toFile(), false, ZipFile.OPEN_READ, JarFile.runtimeVersion());
+                return new JarFile(path.toFile(), false, ZipFile.OPEN_READ, JarFile.runtimeVersion());
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
-            } catch (URISyntaxException | IllegalArgumentException e) {
-                throw new UncheckedIOException(new IOException("Not a jar on disk: " + source, e));
             }
         });
+    }
+
+    /** The file a file: URL names, absolute and normalized, or null for any other URL. */
+    private static Path fileOf(URL url) {
+        if (!url.getProtocol().equals("file")) {
+            return null;
+        }
+        try {
+            return Path.of(url.toURI()).toAbsolutePath().normalize();
+        } catch (URISyntaxException | IllegalArgumentException e) {
+            return null;
+        }
     }
 
     @Override

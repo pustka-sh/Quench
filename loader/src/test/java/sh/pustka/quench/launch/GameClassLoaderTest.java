@@ -1,10 +1,16 @@
 package sh.pustka.quench.launch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
@@ -12,6 +18,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Runs the real launch path and patches against the fake game jar built from
@@ -91,6 +98,46 @@ class GameClassLoaderTest {
         try (URLClassLoader parent = new URLClassLoader(new URL[] {fakeGame}, null);
              GameClassLoader loader = new GameClassLoader(new URL[] {fakeGame}, parent, List.of())) {
             assertEquals(1, Collections.list(loader.getResources("fake-resource.txt")).size());
+        }
+    }
+
+    @Test
+    void resourcesInTheGamesJarsAreReadThroughTheLoadersOwnHandle() throws Exception {
+        // The parent sees the same jar, as the system class path does in a real launch
+        try (URLClassLoader parent = new URLClassLoader(new URL[] {fakeGame}, null);
+             GameClassLoader loader = new GameClassLoader(new URL[] {fakeGame}, parent, List.of())) {
+            try (InputStream in = loader.getResourceAsStream("fake-resource.txt")) {
+                assertTrue(new String(in.readAllBytes(), StandardCharsets.UTF_8).startsWith("Listed once"));
+                // Not through a jar: URL, whose first read from a signed jar sets up the signature check
+                assertFalse(in.getClass().getName().contains("JarURLConnection"), in.getClass().getName());
+            }
+            assertNull(loader.getResourceAsStream("missing.txt"));
+        }
+    }
+
+    @Test
+    void resourcesOnlyTheParentHasAreReadTheUsualWay(@TempDir Path folder) throws Exception {
+        Files.writeString(folder.resolve("only-parent.txt"), "from the parent");
+        try (URLClassLoader parent = new URLClassLoader(new URL[] {folder.toUri().toURL()}, null);
+             GameClassLoader loader = new GameClassLoader(new URL[] {fakeGame}, parent, List.of());
+             InputStream in = loader.getResourceAsStream("only-parent.txt")) {
+            assertEquals("from the parent", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
+    void openLooksInOneJarOrFolderAlone(@TempDir Path folder) throws Exception {
+        Files.writeString(folder.resolve("a.json"), "{}");
+        Path jar = Path.of(fakeGame.toURI());
+        try (GameClassLoader loader = new GameClassLoader(new URL[] {fakeGame}, GameClassLoaderTest.class.getClassLoader(), List.of())) {
+            try (InputStream in = loader.open(jar, "fake-resource.txt")) {
+                assertTrue(new String(in.readAllBytes(), StandardCharsets.UTF_8).startsWith("Listed once"));
+            }
+            assertNull(loader.open(jar, "a.json"));
+            try (InputStream in = loader.open(folder, "a.json")) {
+                assertEquals("{}", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+            assertNull(loader.open(folder, "fake-resource.txt"));
         }
     }
 

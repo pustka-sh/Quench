@@ -248,6 +248,7 @@ The config is a standard Mixin config. Classes under `client` or `server` apply 
 - **Mixin starts only when needed:** only if some mod lists a config. Without one, startup doesn't pay for it.
 - **Patch order:** Mixins apply after Quench's own patches.
 - **Caching:** the transform cache holds every class as it is before Mixin, and the Mixin classes themselves. Mixins are applied again on every launch, to classes that come from the cache.
+- **Configs:** each mod's config is read from that mod's own jar, without searching every jar for it. A file Mixin asks for that no jar has is searched for only once; Mixin asks for its default refmap, `mixin.refmap.json`, once per config that names none. With 200 mods, Mixin's 400 lookups went from 49 ms to 16 ms.
 - **Mod ids in stack traces:** as Fabric Loader does, Quench tags each config with its mod's id. Methods a mod injects are then named for it, such as `handler$zza000$examplemod$onInit`, and a crash report can tell whose they are.
 
 The spec's [Mod API design](Minecraft%20Loader%20Spec.md#mod-api-design) explains why mods that use Mixins count as tied to one Minecraft version.
@@ -356,7 +357,7 @@ Every class Quench's class loader defines is cached between launches in `.quench
 - **Damage:** a file whose parts don't add up is ignored and rebuilt, and an entry that points outside its file counts as missing.
 - **Cleanup:** only the current key and the one before it are kept.
 
-Jars are also read without checking signatures, since Quench defines classes without signers anyway. Setting up the check for Minecraft's signed jar took about 175 ms on the first class read. Minecraft's own read of its `version.json` still sets it up, which costs about 120 ms just after its `main` starts.
+Jars are also read without checking signatures; see [Minecraft's signed jar](#minecrafts-signed-jar).
 
 Measured on the same machine as the benchmarks, 2026-11-07, client to the title screen, medians. The profiles took turns, 5 warm runs each:
 
@@ -371,13 +372,26 @@ Measured on the same machine as the benchmarks, 2026-11-07, client to the title 
 | Saving it at exit: on the first launch, then on one that found 10 new classes | 0.4 s, then 50 ms | 0.85 s, then 100 ms |
 | Cold start (`-Pbench.cold=true`), 3 runs | 8.41 → 8.27 s | 10.82 → 10.71 s |
 
-The live heap didn't change. With the cache turned off, this version starts no faster than the one before it (8.19 s and 10.64 s): the signature check it no longer runs before Minecraft's `main` runs just after it instead. So the whole warm gain is the cache's. Launches with `-Dquench.transformCache.verify=true` read and patch every class anyway; with and without mods, they found every cached class identical to a fresh read.
+The live heap didn't change. With the cache turned off, that version started no faster than the one before it (8.19 s and 10.64 s): the signature check it no longer ran for classes still ran for Minecraft's `version.json`, just after `main`. So the whole warm gain was the cache's. Launches with `-Dquench.transformCache.verify=true` read and patch every class anyway; with and without mods, they found every cached class identical to a fresh read.
 
 | System property | What it does |
 | --- | --- |
 | `-Dquench.transformCache=false` | Turns the cache off |
 | `-Dquench.transformCache.fullHash=true` | Fingerprints jars by SHA-256 instead of size and modification time |
 | `-Dquench.transformCache.verify=true` | Reads and patches every class anyway, and logs any cached class that differs |
+
+### Minecraft's signed jar
+
+Mojang signs Minecraft's jar. Quench defines classes without signers, so it reads the jar without checking signatures too, through one handle per jar opened without the check. That covers classes, Minecraft's own files such as `version.json`, and each mod's Mixin config. Files are still looked up in the usual order, the parent class loader first; only how they're read changes.
+
+Read the usual way, through a `jar:` URL, the first file taken from a signed jar sets up the check: 116–175 ms on the main thread. The check then keeps the jar's parsed manifest for as long as the game runs, an entry for each of the 32,876 files Mojang signed.
+
+Measured on the same machine as the benchmarks, 2026-11-08, client to the title screen, medians. This version and the one before it took turns, 5 warm runs each; before, Minecraft's read of its `version.json` still set up the check:
+
+| | No mods | 200 mods |
+| --- | --- | --- |
+| Warm start | 7.44 → 7.24 s | 9.50 → 9.31 s |
+| Live heap | 232.4 → 213.4 MB | 301.3 → 281.1 MB |
 
 ### Atlas cache
 

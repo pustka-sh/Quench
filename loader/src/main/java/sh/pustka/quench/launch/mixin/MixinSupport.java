@@ -1,12 +1,11 @@
 package sh.pustka.quench.launch.mixin;
 
-import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Predicate;
 
 import org.spongepowered.asm.launch.MixinBootstrap;
 import org.spongepowered.asm.mixin.FabricUtil;
@@ -16,34 +15,36 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfigSource;
 import org.spongepowered.asm.mixin.transformer.IMixinTransformer;
 
 import sh.pustka.quench.launch.ClassProcessor;
+import sh.pustka.quench.launch.GameAccess;
 
 /** Starts Mixin for the mods that use it and hands back its transformer as a {@link ClassProcessor}. */
 public final class MixinSupport {
 
-    /** One Mixin config file, with the mod that listed it, so Mixin's errors can name the mod. */
-    public record Config(String file, String modId, String modName) {
-    }
-
-    /** Where Mixin reads classes from: a class's bytes as they are in its jar, or null if there's no such class. */
-    @FunctionalInterface
-    public interface ClassBytes {
-        byte[] read(String className) throws ClassNotFoundException, IOException;
+    /**
+     * One Mixin config file, with the mod that listed it, so Mixin's errors can name the mod.
+     *
+     * @param paths the mod's jar, or its folders, where the config is read from
+     */
+    public record Config(String file, String modId, String modName, List<Path> paths) {
     }
 
     private MixinSupport() {
     }
 
     /**
-     * @param gameLoader where game and mod classes and Mixin configs come from
-     * @param isLoaded   whether the game class loader has already defined a class
-     * @param classBytes where Mixin reads the classes it needs without loading them
+     * @param gameLoader where game and mod classes and other resources come from
+     * @param game       the game class loader's reads that don't load classes, which Mixin's
+     *                   service uses for the classes and configs it reads
      * @param side       "client" or "server", which picks each config's client or server mixins
      */
-    public static ClassProcessor start(ClassLoader gameLoader, Predicate<String> isLoaded, ClassBytes classBytes, String side,
-            List<Config> configs) {
+    public static ClassProcessor start(ClassLoader gameLoader, GameAccess game, String side, List<Config> configs) {
+        Map<String, List<Path>> configPaths = new HashMap<>();
+        for (Config config : configs) {
+            configPaths.putIfAbsent(config.file(), config.paths());
+        }
         QuenchMixinService.gameLoader = gameLoader;
-        QuenchMixinService.isLoaded = isLoaded;
-        QuenchMixinService.classBytes = classBytes;
+        QuenchMixinService.game = game;
+        QuenchMixinService.configs = Map.copyOf(configPaths);
         QuenchMixinService.side = side.equals("client") ? "CLIENT" : "SERVER";
 
         MixinBootstrap.init();

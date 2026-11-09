@@ -4,11 +4,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Predicate;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
@@ -30,6 +31,8 @@ import org.spongepowered.asm.service.ITransformer;
 import org.spongepowered.asm.service.ITransformerProvider;
 import org.spongepowered.asm.util.ReEntranceLock;
 
+import sh.pustka.quench.launch.GameAccess;
+
 /**
  * Connects Mixin to Quench: where class bytes and resources come from (the game class loader),
  * which side is running, and where Mixin hands over its transformer. Mixin finds this class
@@ -38,13 +41,16 @@ import org.spongepowered.asm.util.ReEntranceLock;
  */
 public final class QuenchMixinService implements IMixinService, IClassProvider, IClassBytecodeProvider, ITransformerProvider, IClassTracker {
     static volatile ClassLoader gameLoader;
-    static volatile Predicate<String> isLoaded = name -> false;
-    static volatile MixinSupport.ClassBytes classBytes = name -> null;
+    static volatile GameAccess game;
+    /** Each Mixin config a mod listed, with that mod's jar or folders. */
+    static volatile Map<String, List<Path>> configs = Map.of();
     static volatile String side = "CLIENT";
     static volatile IMixinTransformer transformer;
 
     private final ReEntranceLock lock = new ReEntranceLock(1);
     private final Map<String, ILogger> loggers = new ConcurrentHashMap<>();
+    /** Resources the game doesn't have. Its jars don't change while it runs, so they're looked for once. */
+    private final Set<String> missing = ConcurrentHashMap.newKeySet();
 
     @Override
     public String getName() {
@@ -147,9 +153,31 @@ public final class QuenchMixinService implements IMixinService, IClassProvider, 
         return List.of();
     }
 
+    /**
+     * A mod's own config comes from that mod's jar, without searching the class path for it.
+     * Anything else is looked up as usual, and only once if it's missing: Mixin asks for the
+     * default refmap, {@code mixin.refmap.json}, once for every config that doesn't name one.
+     */
     @Override
     public InputStream getResourceAsStream(String name) {
-        return gameLoader.getResourceAsStream(name);
+        for (Path path : configs.getOrDefault(name, List.of())) {
+            try {
+                InputStream in = game.open(path, name);
+                if (in != null) {
+                    return in;
+                }
+            } catch (IOException e) {
+                // Look for it the usual way, below
+            }
+        }
+        if (missing.contains(name)) {
+            return null;
+        }
+        InputStream in = gameLoader.getResourceAsStream(name);
+        if (in == null) {
+            missing.add(name);
+        }
+        return in;
     }
 
     @Override
@@ -212,7 +240,7 @@ public final class QuenchMixinService implements IMixinService, IClassProvider, 
 
     @Override
     public ClassNode getClassNode(String name, boolean runTransformers, int readerFlags) throws ClassNotFoundException, IOException {
-        byte[] bytes = classBytes.read(name.replace('/', '.'));
+        byte[] bytes = game.originalBytes(name.replace('/', '.'));
         if (bytes == null) {
             throw new ClassNotFoundException(name);
         }
@@ -245,7 +273,7 @@ public final class QuenchMixinService implements IMixinService, IClassProvider, 
 
     @Override
     public boolean isClassLoaded(String className) {
-        return isLoaded.test(className);
+        return game.hasLoaded(className);
     }
 
     @Override

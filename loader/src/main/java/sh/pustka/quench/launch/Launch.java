@@ -119,14 +119,14 @@ final class Launch {
         List<MixinSupport.Config> configs = new ArrayList<>();
         for (ModCandidate mod : mods) {
             for (String file : mod.metadata().mixins()) {
-                configs.add(new MixinSupport.Config(file, mod.metadata().id(), mod.metadata().name()));
+                configs.add(new MixinSupport.Config(file, mod.metadata().id(), mod.metadata().name(), mod.paths()));
             }
         }
         if (configs.isEmpty()) {
             return;
         }
         LOGGER.info("Starting Mixin for {} {}", configs.size(), configs.size() == 1 ? "config" : "configs");
-        classLoader.process(MixinSupport.start(classLoader, classLoader::hasLoaded, classLoader::originalBytes, side, configs));
+        classLoader.process(MixinSupport.start(classLoader, classLoader, side, configs));
     }
 
     /** Gives the mod list to the game side's Mods class, using only JDK types since it lives in another class loader. */
