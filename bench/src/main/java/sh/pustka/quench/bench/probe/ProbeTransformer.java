@@ -91,9 +91,29 @@ final class ProbeTransformer implements ClassFileTransformer {
                         }
                     })));
 
+    /** Added only for in-game runs, so startup runs get exactly the code they always did. */
+    private static final Map<String, List<MethodPatch>> WORLD_PATCHES = Map.of(
+            // Quick play starts loading the world once the resource reload is done
+            "net/minecraft/client/quickplay/QuickPlay", List.of(
+                    new MethodPatch("connect",
+                            "(Lnet/minecraft/client/Minecraft;Lnet/minecraft/client/main/GameConfig$QuickPlayVariant;Lcom/mojang/realmsclient/client/RealmsClient;)V",
+                            atEntry("quickPlay"))),
+            // tick() closes the loading screen once the level is ready: the player is in the world
+            "net/minecraft/client/gui/screens/LevelLoadingScreen", List.of(
+                    new MethodPatch("onClose", "()V", callAtEntry("worldJoined"))),
+            // One frame of the client's loop
+            "net/minecraft/client/Minecraft", List.of(
+                    new MethodPatch("runTick", "(Z)V", callAtEntry("frame"))),
+            // One tick of the integrated server, the time players see as milliseconds per tick
+            "net/minecraft/server/MinecraftServer", List.of(
+                    new MethodPatch("tickServer", "(Ljava/util/function/BooleanSupplier;)V", callAround("tickStart", "tickEnd"))));
+
     @Override
     public byte[] transform(ClassLoader loader, String className, Class<?> redefined, ProtectionDomain domain, byte[] bytes) {
-        List<MethodPatch> patches = className == null ? null : PATCHES.get(className);
+        List<MethodPatch> patches = className == null ? null
+                : PATCHES.containsKey(className) ? PATCHES.get(className)
+                : Probe.WORLD_SECONDS > 0 ? WORLD_PATCHES.get(className)
+                : null;
         if (patches == null) {
             return null;
         }
@@ -132,6 +152,39 @@ final class ProbeTransformer implements ClassFileTransformer {
 
             @Override
             public void accept(CodeBuilder code, CodeElement element) {
+                code.with(element);
+            }
+        };
+    }
+
+    /** Calls a probe method with {@code this} the moment the method starts. */
+    private static CodeTransform callAtEntry(String method) {
+        return new CodeTransform() {
+            @Override
+            public void atStart(CodeBuilder code) {
+                callProbe(code, method, argument -> argument.aload(0));
+            }
+
+            @Override
+            public void accept(CodeBuilder code, CodeElement element) {
+                code.with(element);
+            }
+        };
+    }
+
+    /** Calls one probe method with {@code this} when a void method starts, and another as it returns. */
+    private static CodeTransform callAround(String startMethod, String endMethod) {
+        return new CodeTransform() {
+            @Override
+            public void atStart(CodeBuilder code) {
+                callProbe(code, startMethod, argument -> argument.aload(0));
+            }
+
+            @Override
+            public void accept(CodeBuilder code, CodeElement element) {
+                if (element instanceof ReturnInstruction ret && ret.opcode() == Opcode.RETURN) {
+                    callProbe(code, endMethod, argument -> argument.aload(0));
+                }
                 code.with(element);
             }
         };

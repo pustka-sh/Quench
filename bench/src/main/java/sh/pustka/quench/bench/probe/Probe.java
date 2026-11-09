@@ -4,11 +4,16 @@ import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryUsage;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -26,11 +31,31 @@ import javax.management.ObjectName;
  * through the system class loader, which loaded this agent.
  */
 public final class Probe {
+    /**
+     * For in-game runs, how many seconds to play once the world has loaded, from
+     * {@code -Dquench.probe.world}; 0 for startup runs, which end at the title screen.
+     */
+    static final int WORLD_SECONDS = Integer.getInteger("quench.probe.world", 0);
     private static final AtomicBoolean MARKED = new AtomicBoolean();
     /** Milliseconds from process start to each startup phase, in the order they happened. */
     private static final Map<String, Long> PHASES = Collections.synchronizedMap(new LinkedHashMap<>());
     private static Path output;
     private static long processStart;
+
+    // In-game runs. Frames are recorded on the render thread and ticks on the server thread
+    private static volatile boolean inWorld;
+    private static long worldStartNanos;
+    private static long lastFrameNanos;
+    private static long cpuAtJoinNanos;
+    private static final List<Long> FRAME_NANOS = new ArrayList<>();
+    private static final List<Long> TICK_NANOS = Collections.synchronizedList(new ArrayList<>());
+    private static long tickStartNanos;
+    private static Field playerField;
+    private static Method setYRot;
+    private static Method setXRot;
+    private static Field yRotO;
+    private static Field xRotO;
+    private static boolean cameraBroken;
 
     private Probe() {
     }
@@ -49,21 +74,203 @@ public final class Probe {
         if (processStart >= 0) {
             PHASES.putIfAbsent((String) name, System.currentTimeMillis() - processStart);
         }
+        if ("quickPlay".equals(name) && WORLD_SECONDS > 0) {
+            reportIfStuck();
+        }
     }
 
-    /** Called from LoadingOverlay right after it removes itself, once the screen below is fully visible. */
+    /**
+     * If an in-game run still isn't in the world 40 s after quick play starts, logs what the client
+     * is waiting on, which a thread dump doesn't show: the loading overlay's state, the screen, and
+     * whether the integrated server is ready.
+     */
+    private static void reportIfStuck() {
+        Thread.ofPlatform().daemon().name("probe-stuck-check").start(() -> {
+            try {
+                Thread.sleep(40_000);
+                if (inWorld || MARKED.get() || PHASES.containsKey("worldJoined")) {
+                    return;
+                }
+                Class<?> minecraftClass = Class.forName("net.minecraft.client.Minecraft", false, findGameLoader());
+                Object minecraft = minecraftClass.getMethod("getInstance").invoke(null);
+                Object gui = minecraftClass.getField("gui").get(minecraft);
+                Object overlay = gui.getClass().getMethod("overlay").invoke(gui);
+                Object screen = gui.getClass().getMethod("screen").invoke(gui);
+                Object server = minecraftClass.getMethod("getSingleplayerServer").invoke(minecraft);
+                StringBuilder report = new StringBuilder("[probe] not in the world 40 s after quick play. ");
+                report.append("Phases: ").append(phasesJson()).append(". Screen: ").append(screen == null ? "none" : screen.getClass().getName());
+                report.append(". Server ready: ").append(server == null ? "no server" : server.getClass().getMethod("isReady").invoke(server));
+                report.append(". Overlay: ").append(overlay == null ? "none" : describe(overlay));
+                System.err.println(report);
+            } catch (Throwable t) {
+                System.err.println("[probe] stuck check failed: " + t);
+            }
+        });
+    }
+
+    /** An object's class and every field it declares, with their values. */
+    private static String describe(Object object) throws IllegalAccessException {
+        StringBuilder text = new StringBuilder(object.getClass().getName()).append(" {");
+        for (Field field : object.getClass().getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                continue;
+            }
+            field.setAccessible(true);
+            Object value = field.get(object);
+            text.append(' ').append(field.getName()).append('=').append(value instanceof Number || value instanceof Boolean || value == null
+                    ? String.valueOf(value) : value.getClass().getName());
+        }
+        return text.append(" } at ").append(System.currentTimeMillis()).append(" ms, nanos ").append(System.nanoTime()).toString();
+    }
+
+    /** The loader of Minecraft's classes: the main thread's context loader under every loader here. */
+    private static ClassLoader findGameLoader() {
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (thread.getName().equals("Render thread") && thread.getContextClassLoader() != null) {
+                return thread.getContextClassLoader();
+            }
+        }
+        return ClassLoader.getSystemClassLoader();
+    }
+
+    /**
+     * Called from LoadingOverlay right after it removes itself, once the screen below is fully
+     * visible. That ends a startup run; an in-game run goes on into the world.
+     */
     public static void loadingOverlayClosed(Object overlay) {
-        mark("title_screen", currentScreen(overlay));
+        if (WORLD_SECONDS > 0) {
+            phase("overlayClosed");
+            return;
+        }
+        mark("title_screen", currentScreen(overlay), "");
     }
 
     /** Called from DedicatedServer.initServer with its (boxed) result, just after "Done" is logged. */
     public static void serverStarted(Object started) {
         if (Boolean.TRUE.equals(started)) {
-            mark("server_ready", null);
+            mark("server_ready", null, "");
         }
     }
 
-    private static void mark(String event, String screen) {
+    /** Called as the world loading screen closes, when the player is in the world: in-game runs start measuring. */
+    public static void worldJoined(Object screen) {
+        phase("worldJoined");
+        if (WORLD_SECONDS <= 0 || inWorld || MARKED.get()) {
+            return;
+        }
+        cpuAtJoinNanos = cpuNanos();
+        worldStartNanos = System.nanoTime();
+        lastFrameNanos = worldStartNanos;
+        inWorld = true;
+    }
+
+    /**
+     * Called as each frame starts, from {@code Minecraft.runTick}. In the world it records how long
+     * the last frame took and turns the camera, a full circle over the run, so every run renders
+     * the same views; once the time is up it records the results.
+     */
+    public static void frame(Object minecraft) {
+        if (!inWorld) {
+            return;
+        }
+        long now = System.nanoTime();
+        FRAME_NANOS.add(now - lastFrameNanos);
+        lastFrameNanos = now;
+        double elapsed = (now - worldStartNanos) / 1e9;
+        turnCamera(minecraft, (float) (360 * Math.min(elapsed, WORLD_SECONDS) / WORLD_SECONDS));
+        if (elapsed >= WORLD_SECONDS) {
+            finishWorld(minecraft, now);
+        }
+    }
+
+    /** Called as the integrated server starts a tick. */
+    public static void tickStart(Object server) {
+        tickStartNanos = inWorld ? System.nanoTime() : 0;
+    }
+
+    /** Called as the integrated server finishes a tick: its time is that tick's milliseconds per tick. */
+    public static void tickEnd(Object server) {
+        long start = tickStartNanos;
+        if (inWorld && start != 0) {
+            TICK_NANOS.add(System.nanoTime() - start);
+        }
+    }
+
+    /** Faces the player along the horizon at the given yaw, for this frame and the one it's blended from. */
+    private static void turnCamera(Object minecraft, float yaw) {
+        if (cameraBroken) {
+            return;
+        }
+        try {
+            if (playerField == null) {
+                playerField = minecraft.getClass().getField("player");
+                Class<?> entity = Class.forName("net.minecraft.world.entity.Entity", false, minecraft.getClass().getClassLoader());
+                setYRot = entity.getMethod("setYRot", float.class);
+                setXRot = entity.getMethod("setXRot", float.class);
+                yRotO = entity.getField("yRotO");
+                xRotO = entity.getField("xRotO");
+            }
+            Object player = playerField.get(minecraft);
+            if (player != null) {
+                setYRot.invoke(player, yaw);
+                yRotO.setFloat(player, yaw);
+                setXRot.invoke(player, 0f);
+                xRotO.setFloat(player, 0f);
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // The run still measures frames, just from wherever the player looks
+            cameraBroken = true;
+            System.err.println("[probe] couldn't turn the camera: " + e);
+        }
+    }
+
+    /** The results of an in-game run, as extra JSON fields. */
+    private static void finishWorld(Object minecraft, long now) {
+        inWorld = false;
+        double seconds = (now - worldStartNanos) / 1e9;
+        long cpu = cpuNanos() - cpuAtJoinNanos;
+        List<Long> frames = new ArrayList<>(FRAME_NANOS);
+        Collections.sort(frames);
+        List<Long> ticks;
+        synchronized (TICK_NANOS) {
+            ticks = new ArrayList<>(TICK_NANOS);
+        }
+        Collections.sort(ticks);
+        // The slowest 1% of frames, as frames per second: what stutter feels like
+        int slowest = Math.max(1, frames.size() / 100);
+        double slowestMs = frames.subList(frames.size() - slowest, frames.size()).stream().mapToLong(Long::longValue).average().orElse(Double.NaN) / 1e6;
+        Long joined = PHASES.get("worldJoined");
+        Long quickPlay = PHASES.get("quickPlay");
+        String json = ",\"worldSeconds\":" + round(seconds)
+                + ",\"worldJoinMs\":" + (joined == null ? -1 : joined)
+                + ",\"worldLoadMs\":" + (joined == null || quickPlay == null ? -1 : joined - quickPlay)
+                + ",\"frames\":" + frames.size()
+                + ",\"fps\":" + round(frames.size() / seconds)
+                + ",\"onePercentLowFps\":" + round(1000 / slowestMs)
+                + ",\"frameMsP50\":" + round(percentile(frames, 50) / 1e6)
+                + ",\"frameMsP99\":" + round(percentile(frames, 99) / 1e6)
+                + ",\"ticks\":" + ticks.size()
+                + ",\"msptAvg\":" + round(ticks.stream().mapToLong(Long::longValue).average().orElse(Double.NaN) / 1e6)
+                + ",\"msptP95\":" + round(percentile(ticks, 95) / 1e6)
+                + ",\"msptMax\":" + round(ticks.isEmpty() ? Double.NaN : ticks.getLast() / 1e6)
+                + ",\"cpuInWorldMs\":" + (cpu / 1_000_000);
+        mark("world", currentScreen(minecraft), json);
+    }
+
+    private static double percentile(List<Long> sorted, int percent) {
+        return sorted.isEmpty() ? Double.NaN : sorted.get(Math.min(sorted.size() - 1, (int) Math.ceil(sorted.size() * percent / 100.0) - 1));
+    }
+
+    /** Two decimals, or -1 for a value there's nothing to measure for. */
+    private static String round(double value) {
+        return Double.isFinite(value) ? String.format(Locale.ROOT, "%.2f", value) : "-1";
+    }
+
+    private static long cpuNanos() {
+        return ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os ? os.getProcessCpuTime() : -1;
+    }
+
+    private static void mark(String event, String screen, String extraJson) {
         if (!MARKED.compareAndSet(false, true)) {
             return;
         }
@@ -99,6 +306,7 @@ public final class Probe {
                 + "\"heapCommittedBytes\":" + heap.getCommitted() + ","
                 + "\"nonHeapUsedBytes\":" + nonHeap.getUsed() + ","
                 + "\"javaVersion\":\"" + System.getProperty("java.version") + "\""
+                + extraJson
                 + "}";
         try {
             Files.writeString(output, json);
@@ -164,10 +372,13 @@ public final class Probe {
         return -1;
     }
 
-    /** The class of the screen showing, so the harness can reject runs that stopped on another screen. */
-    private static String currentScreen(Object overlay) {
+    /**
+     * The class of the screen showing, or "none" in the world with no screen open, so the harness
+     * can reject runs that stopped somewhere else. Any game object finds the game's classes.
+     */
+    private static String currentScreen(Object gameObject) {
         try {
-            Class<?> minecraft = Class.forName("net.minecraft.client.Minecraft", false, overlay.getClass().getClassLoader());
+            Class<?> minecraft = Class.forName("net.minecraft.client.Minecraft", false, gameObject.getClass().getClassLoader());
             Object instance = minecraft.getMethod("getInstance").invoke(null);
             Object gui = minecraft.getField("gui").get(instance);
             Object screen = gui.getClass().getMethod("screen").invoke(gui);

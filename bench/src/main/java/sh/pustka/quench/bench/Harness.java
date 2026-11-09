@@ -6,12 +6,15 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -24,14 +27,38 @@ import com.google.gson.JsonParser;
  * Profiles are launch specs written by Tongs, and every run gets the same probe agent, so
  * vanilla, Quench and later other loaders are measured the same way.
  *
+ * <p>With {@code --world <seconds>}, client runs go on into a singleplayer world instead and play
+ * it for that long: see {@link #worldSpec}.
+ *
  * <p>Usage: {@code Harness --spec <name>=<file> [--spec ...] --probe <jar> --out <dir>
  * [--runs 10] [--warmup 1] [--timeout 300] [--minecraft <version>] [--accept-eula] [--histograms] [--jvm-arg <arg>]...
- * [--online-services] [--cold]}
+ * [--online-services] [--cold] [--world <seconds> --world-template <dir> --world-cache <dir>]}
  */
 public final class Harness {
     private static final String TITLE_SCREEN = "net.minecraft.client.gui.screens.TitleScreen";
     /** Where each loader keeps its caches inside the game directory; cold runs delete them all. */
     private static final List<String> LOADER_CACHES = List.of(".quench", ".fabric");
+    /** The world in-game runs play, under each profile's saves folder. */
+    private static final String WORLD_NAME = "quench-benchmark";
+    /** How long the run that first generates the world plays, so the terrain in view is all there. */
+    private static final int WORLD_GENERATION_SECONDS = 60;
+    /**
+     * Settings for in-game runs: frames as fast as the machine renders them, no pausing or slowing
+     * down when the window loses focus, nothing that varies from run to run like music and tutorial
+     * hints, and vanilla's default view and simulation distances spelled out.
+     */
+    private static final Map<String, String> WORLD_OPTIONS = linkedMap(
+            "onboardAccessibility", "false",
+            "enableVsync", "false",
+            "maxFps", "260",
+            "inactivityFpsLimit", "\"minimized\"",
+            "pauseOnLostFocus", "false",
+            "renderDistance", "12",
+            "simulationDistance", "12",
+            "fullscreen", "false",
+            "tutorialStep", "none",
+            "narrator", "0",
+            "soundCategory_music", "0.0");
 
     private final Map<String, LaunchSpec> profiles;
     private final Path probe;
@@ -40,9 +67,10 @@ public final class Harness {
     private final boolean histograms;
     private final List<String> extraJvmArgs;
     private final boolean cold;
+    private final int worldSeconds;
 
     private Harness(Map<String, LaunchSpec> profiles, Path probe, Path runsDirectory, Duration timeout, boolean histograms,
-                    List<String> extraJvmArgs, boolean cold) {
+                    List<String> extraJvmArgs, boolean cold, int worldSeconds) {
         this.profiles = profiles;
         this.probe = probe;
         this.runsDirectory = runsDirectory;
@@ -50,6 +78,7 @@ public final class Harness {
         this.histograms = histograms;
         this.extraJvmArgs = extraJvmArgs;
         this.cold = cold;
+        this.worldSeconds = worldSeconds;
     }
 
     public static void main(String[] args) throws Exception {
@@ -65,6 +94,9 @@ public final class Harness {
         List<String> extraJvmArgs = new ArrayList<>();
         boolean onlineServices = false;
         boolean cold = false;
+        int worldSeconds = 0;
+        Path worldTemplate = null;
+        Path worldCache = null;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--spec" -> {
@@ -82,11 +114,26 @@ public final class Harness {
                 case "--jvm-arg" -> extraJvmArgs.add(args[++i]);
                 case "--online-services" -> onlineServices = true;
                 case "--cold" -> cold = true;
+                case "--world" -> worldSeconds = Integer.parseInt(args[++i]);
+                case "--world-template" -> worldTemplate = Path.of(args[++i]);
+                case "--world-cache" -> worldCache = Path.of(args[++i]);
                 default -> throw new IllegalArgumentException("Unknown option " + args[i]);
             }
         }
         if (profiles.isEmpty() || probe == null || out == null) {
             throw new IllegalArgumentException("Usage: Harness --spec <name>=<file> ... --probe <jar> --out <dir>");
+        }
+        Map<String, LaunchSpec> usualSpecs = new LinkedHashMap<>(profiles);
+        if (worldSeconds > 0) {
+            if (worldTemplate == null || worldCache == null) {
+                throw new IllegalArgumentException("In-game runs need --world-template <dir> and --world-cache <dir>");
+            }
+            for (Map.Entry<String, LaunchSpec> profile : profiles.entrySet()) {
+                if (!profile.getValue().isClient()) {
+                    throw new IllegalArgumentException("In-game runs need client profiles, and " + profile.getKey() + " is a server");
+                }
+                profile.setValue(worldSpec(profile.getValue()));
+            }
         }
 
         if (!onlineServices) {
@@ -98,13 +145,29 @@ public final class Harness {
 
         Path runsDirectory = out.resolve("runs");
         Files.createDirectories(runsDirectory);
-        Harness harness = new Harness(profiles, probe, runsDirectory, Duration.ofSeconds(timeoutSeconds), histograms, extraJvmArgs, cold);
+        Harness harness = new Harness(profiles, probe, runsDirectory, Duration.ofSeconds(timeoutSeconds), histograms, extraJvmArgs, cold,
+                worldSeconds);
         for (Map.Entry<String, LaunchSpec> profile : profiles.entrySet()) {
             prepare(profile.getKey(), profile.getValue(), acceptEula);
         }
+        if (worldSeconds > 0) {
+            for (Map.Entry<String, LaunchSpec> profile : profiles.entrySet()) {
+                Path directory = Path.of(profile.getValue().workingDir());
+                syncMods(Path.of(usualSpecs.get(profile.getKey()).workingDir()), directory);
+                setOptions(directory.resolve("options.txt"), WORLD_OPTIONS);
+            }
+            harness.ensureBaseWorld(worldTemplate, worldCache);
+            // Every profile starts the session from the same world, at the same spot
+            for (String profile : profiles.keySet()) {
+                Path world = harness.savesOf(profile).resolve(WORLD_NAME);
+                deleteTree(world);
+                copyWorld(worldCache, world);
+            }
+        }
 
-        System.out.printf("Benchmarking %s: %d warm-up and %d measured runs each, %s%n", String.join(", ", profiles.keySet()), warmup, runs,
-                cold ? "cold (loader caches deleted before every run)" : "warm (loader caches kept)");
+        System.out.printf("Benchmarking %s: %d warm-up and %d measured runs each, %s%s%n", String.join(", ", profiles.keySet()), warmup, runs,
+                cold ? "cold (loader caches deleted before every run)" : "warm (loader caches kept)",
+                worldSeconds > 0 ? ", playing " + worldSeconds + " s in the world" : "");
         // Warm-up runs fill the OS file cache and create the server worlds; they aren't measured
         for (int i = 1; i <= warmup; i++) {
             for (String profile : profiles.keySet()) {
@@ -119,8 +182,148 @@ public final class Harness {
             }
         }
 
-        Report.write(out, minecraft, warmup, runs, onlineServices, cold, profiles, results);
+        Report.write(out, minecraft, warmup, runs, onlineServices, cold, worldSeconds, profiles, results);
         System.out.println("Report: " + out.resolve("report.md"));
+    }
+
+    /**
+     * A client profile changed for in-game runs. It gets a game directory of its own next to the
+     * usual one, so the settings in-game runs need (no frame cap, no VSync) never touch startup
+     * runs, and it starts with quick play into the benchmark world, in a 1280×720 window.
+     */
+    private static LaunchSpec worldSpec(LaunchSpec spec) {
+        String directory = spec.workingDir() + "-world";
+        List<String> args = new ArrayList<>(spec.args());
+        int gameDir = args.indexOf("--gameDir");
+        if (gameDir >= 0 && gameDir + 1 < args.size()) {
+            args.set(gameDir + 1, directory);
+        } else {
+            args.addAll(List.of("--gameDir", directory));
+        }
+        args.addAll(List.of("--quickPlaySingleplayer", WORLD_NAME, "--width", "1280", "--height", "720"));
+        return new LaunchSpec(spec.side(), spec.java(), spec.jvmArgs(), spec.classpath(), spec.mainClass(), args, directory);
+    }
+
+    /**
+     * The world every in-game run starts from, made once and kept in {@code base}: the first
+     * profile plays the template, a world with nothing but a level.dat and the benchmark seed,
+     * which generates the terrain around the player, and that world is kept. So every profile
+     * plays the same terrain from the same spot.
+     */
+    private void ensureBaseWorld(Path template, Path base) throws IOException, InterruptedException {
+        if (Files.exists(base.resolve("level.dat"))) {
+            return;
+        }
+        if (!Files.exists(template.resolve("level.dat"))) {
+            throw new IllegalStateException("No world at " + template + " to generate the benchmark world from. Run the vanilla server "
+                    + "benchmark once, which creates it (Gradle: -Pbench.profiles=vanilla -Pbench.sides=server), or pass another with --world-template");
+        }
+        String first = profiles.keySet().iterator().next();
+        Path world = savesOf(first).resolve(WORLD_NAME);
+        deleteTree(world);
+        copyWorld(template, world);
+        System.out.printf("Generating the benchmark world with %s, from %s%n", first, template);
+        // Long enough to generate everything in view, so measured runs never wait on world generation
+        Run run = run(first, 0, first + "-worldgen", Math.max(worldSeconds, WORLD_GENERATION_SECONDS));
+        if (!run.succeeded()) {
+            throw new IllegalStateException("Couldn't generate the benchmark world: " + run.failure());
+        }
+        copyWorld(world, base);
+    }
+
+    private Path savesOf(String profile) {
+        return Path.of(profiles.get(profile).workingDir()).resolve("saves");
+    }
+
+    /** Copies a world folder, leaving out the lock a running game holds. */
+    private static void copyWorld(Path from, Path to) throws IOException {
+        try (Stream<Path> paths = Files.walk(from)) {
+            for (Path path : paths.toList()) {
+                if (path.getFileName().toString().equals("session.lock")) {
+                    continue;
+                }
+                Path target = to.resolve(from.relativize(path).toString());
+                if (Files.isDirectory(path)) {
+                    Files.createDirectories(target);
+                } else {
+                    Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    /**
+     * Mirrors the profile's usual mods folder into its in-game directory, so both run the same
+     * mods. Jars that are already there unchanged aren't copied again.
+     */
+    private static void syncMods(Path usualDirectory, Path directory) throws IOException {
+        Path source = usualDirectory.resolve("mods");
+        Path target = directory.resolve("mods");
+        if (!Files.isDirectory(source)) {
+            deleteTree(target);
+            return;
+        }
+        Files.createDirectories(target);
+        Set<String> names = new HashSet<>();
+        try (Stream<Path> files = Files.list(source)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                names.add(file.getFileName().toString());
+                Path copy = target.resolve(file.getFileName().toString());
+                if (!Files.exists(copy) || Files.size(copy) != Files.size(file)
+                        || !Files.getLastModifiedTime(copy).equals(Files.getLastModifiedTime(file))) {
+                    Files.copy(file, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+                }
+            }
+        }
+        try (Stream<Path> files = Files.list(target)) {
+            for (Path file : files.toList()) {
+                if (!names.contains(file.getFileName().toString())) {
+                    deleteTree(file);
+                }
+            }
+        }
+    }
+
+    /**
+     * What every thread of a stuck game is doing, with the locks each holds, from the jcmd next
+     * to the profile's java, before the game is killed.
+     */
+    private static void threadDump(LaunchSpec spec, long pid, Path file) {
+        String jcmd = Path.of(spec.java()).resolveSibling(File.separatorChar == '\\' ? "jcmd.exe" : "jcmd").toString();
+        try {
+            Process dump = new ProcessBuilder(jcmd, String.valueOf(pid), "Thread.print", "-l")
+                    .redirectErrorStream(true).redirectOutput(file.toFile()).start();
+            if (!dump.waitFor(60, TimeUnit.SECONDS)) {
+                dump.destroyForcibly();
+            }
+        } catch (IOException e) {
+            System.out.println("  Couldn't dump the stuck game's threads: " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Sets options in options.txt, keeping every other line as the game wrote it. */
+    private static void setOptions(Path file, Map<String, String> options) throws IOException {
+        List<String> lines = Files.exists(file) ? new ArrayList<>(Files.readAllLines(file)) : new ArrayList<>();
+        Map<String, String> missing = new LinkedHashMap<>(options);
+        for (int i = 0; i < lines.size(); i++) {
+            int colon = lines.get(i).indexOf(':');
+            String key = colon < 0 ? lines.get(i) : lines.get(i).substring(0, colon);
+            if (missing.containsKey(key)) {
+                lines.set(i, key + ":" + missing.remove(key));
+            }
+        }
+        missing.forEach((key, value) -> lines.add(key + ":" + value));
+        Files.write(file, lines);
+    }
+
+    private static Map<String, String> linkedMap(String... keysAndValues) {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (int i = 0; i < keysAndValues.length; i += 2) {
+            map.put(keysAndValues[i], keysAndValues[i + 1]);
+        }
+        return map;
     }
 
     /** Deletes a directory and everything in it, if it exists. The previous run's game has exited, so nothing holds it open. */
@@ -171,8 +374,12 @@ public final class Harness {
 
     /** Launches one run and waits for the probe's result. A negative index is a warm-up run. */
     private Run run(String profile, int index) throws IOException, InterruptedException {
+        return run(profile, index, profile + "-" + (index < 0 ? "warmup" + -index : String.valueOf(index)), worldSeconds);
+    }
+
+    /** @param seconds how long an in-game run plays */
+    private Run run(String profile, int index, String label, int seconds) throws IOException, InterruptedException {
         LaunchSpec spec = profiles.get(profile);
-        String label = profile + "-" + (index < 0 ? "warmup" + -index : String.valueOf(index));
         Path result = runsDirectory.resolve(label + ".json");
         Path log = runsDirectory.resolve(label + ".log");
         Files.deleteIfExists(result);
@@ -191,6 +398,9 @@ public final class Harness {
             // The probe always takes a histogram; this also writes it out, as <run>.json.histogram.txt
             command.add("-Dquench.probe.histogram=true");
         }
+        if (worldSeconds > 0) {
+            command.add("-Dquench.probe.world=" + seconds);
+        }
         command.add("-javaagent:" + probe.toAbsolutePath() + "=" + result.toAbsolutePath());
         command.add("-cp");
         command.add(String.join(File.pathSeparator, spec.classpath()));
@@ -208,14 +418,21 @@ public final class Harness {
         String failure = null;
         JsonObject values = null;
         if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+            Path threads = runsDirectory.resolve(label + ".threads.txt");
+            threadDump(spec, process.pid(), threads);
             process.destroyForcibly().waitFor();
-            failure = "timed out after " + timeout.toSeconds() + " s; see " + log;
+            failure = "timed out after " + timeout.toSeconds() + " s; see " + log + " and the threads in " + threads;
         } else if (!Files.exists(result)) {
             failure = "exited with code " + process.exitValue() + " before reaching its marker; see " + log;
         } else {
             values = JsonParser.parseString(Files.readString(result)).getAsJsonObject();
             String screen = values.get("screen").isJsonNull() ? null : values.get("screen").getAsString();
-            if (spec.isClient() && !TITLE_SCREEN.equals(screen)) {
+            if (worldSeconds > 0) {
+                // In the world, any open screen (paused, dead, an error) means the run didn't play
+                if (!"none".equals(screen)) {
+                    failure = "ended on " + screen + " instead of in the world";
+                }
+            } else if (spec.isClient() && !TITLE_SCREEN.equals(screen)) {
                 failure = "finished loading on " + screen + " instead of the title screen";
             }
         }
@@ -223,6 +440,10 @@ public final class Harness {
         Run run = new Run(profile, spec.side(), index, failure == null ? values : null, failure);
         if (failure != null) {
             System.out.printf("  %-16s %s%n", label, "FAILED: " + failure);
+        } else if (worldSeconds > 0) {
+            System.out.printf("  %-16s in the world after %5.2f s, %6.1f FPS (slowest 1%%: %5.1f), %5.2f ms per tick, %6.1f MB live heap%n",
+                    label, run.value("worldJoinMs") / 1000, run.value("fps"), run.value("onePercentLowFps"), run.value("msptAvg"),
+                    run.value("liveHeapBytes") / (1024 * 1024));
         } else {
             System.out.printf("  %-16s %6.2f s to %s, %6.1f MB live heap%n", label, run.value("startToMarkMs") / 1000,
                     spec.isClient() ? "title screen" : "Done", run.value("liveHeapBytes") / (1024 * 1024));

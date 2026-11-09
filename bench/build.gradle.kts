@@ -26,12 +26,16 @@ val probeJar = tasks.register<Jar>("probeJar") {
 }
 
 val profiles = providers.gradleProperty("bench.profiles").getOrElse("vanilla,quench,fabric").split(",").map { it.trim() }
-val sides = providers.gradleProperty("bench.sides").getOrElse("client,server").split(",").map { it.trim() }
+// In-game runs: -Pbench.world=30 plays 30 s in a singleplayer world after loading. Only clients play
+val worldSeconds = providers.gradleProperty("bench.world").getOrElse("0").toInt()
+val sides = if (worldSeconds > 0) listOf("client")
+            else providers.gradleProperty("bench.sides").getOrElse("client,server").split(",").map { it.trim() }
 
 tasks.register<JavaExec>("benchmark") {
     group = "verification"
     description = "Times Minecraft starting up vanilla, through Quench and through Fabric. Options: -Pbench.runs=10, " +
-            "-Pbench.profiles=vanilla,quench,fabric, -Pbench.sides=client,server, -Pbench.acceptEula=true (needed for the server)."
+            "-Pbench.profiles=vanilla,quench,fabric, -Pbench.sides=client,server, -Pbench.acceptEula=true (needed for the server), " +
+            "-Pbench.world=30 (play 30 s in a singleplayer world instead of stopping at the title screen)."
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "sh.pustka.quench.bench.Harness"
     dependsOn(probeJar)
@@ -45,7 +49,10 @@ tasks.register<JavaExec>("benchmark") {
         sides.map { side -> "$profile-$side=" + rootDir.resolve("bench/$profile/build/tongs/launch/$side.json").absolutePath }
     }
     val probe = probeJar.flatMap { it.archiveFile }
-    val out = layout.buildDirectory.dir("reports/bench")
+    val out = layout.buildDirectory.dir(if (worldSeconds > 0) "reports/bench-world" else "reports/bench")
+    // The world in-game runs start from is made once from the vanilla server's, which has the benchmark seed
+    val worldTemplate = rootDir.resolve("bench/vanilla/build/run/server/world")
+    val worldCache = layout.buildDirectory.dir("bench-world")
     val runs = providers.gradleProperty("bench.runs").orElse("10")
     val acceptEula = providers.gradleProperty("bench.acceptEula").map { it.toBoolean() }.orElse(false)
     val minecraft = providers.gradleProperty("minecraftVersion")
@@ -66,6 +73,11 @@ tasks.register<JavaExec>("benchmark") {
             extraJvmArgs.get().forEach { add("--jvm-arg"); add(it) }
             if (onlineServices.get()) add("--online-services")
             if (cold.get()) add("--cold")
+            if (worldSeconds > 0) {
+                add("--world"); add(worldSeconds.toString())
+                add("--world-template"); add(worldTemplate.absolutePath)
+                add("--world-cache"); add(worldCache.get().asFile.absolutePath)
+            }
         }
     })
 }

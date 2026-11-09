@@ -54,13 +54,31 @@ final class Report {
             new Metric("nonHeapUsedBytes", "Non-heap", bytes -> String.format(Locale.ROOT, "%.0f MB", bytes / MB)),
             new Metric("loadedClasses", "Classes loaded", count -> String.format(Locale.ROOT, "%,.0f", count)));
 
+    private static final DoubleFunction<String> SECONDS = ms -> String.format(Locale.ROOT, "%.2f s", ms / 1000);
+    private static final DoubleFunction<String> MILLIS = ms -> String.format(Locale.ROOT, "%.2f ms", ms);
+    private static final DoubleFunction<String> FPS = fps -> String.format(Locale.ROOT, "%.1f", fps);
+    /** What in-game runs measure, in the order the report shows them. */
+    private static final List<Metric> WORLD_METRICS = List.of(
+            new Metric("worldJoinMs", "Start → in the world", SECONDS),
+            new Metric("worldLoadMs", "World load", SECONDS),
+            new Metric("fps", "Average FPS", FPS),
+            new Metric("onePercentLowFps", "Slowest 1% FPS", FPS),
+            new Metric("frameMsP99", "Frame time, 99th percentile", MILLIS),
+            new Metric("msptAvg", "Milliseconds per tick", MILLIS),
+            new Metric("msptP95", "Milliseconds per tick, 95th percentile", MILLIS),
+            new Metric("cpuInWorldMs", "CPU time while playing", ms -> String.format(Locale.ROOT, "%.1f s", ms / 1000)),
+            new Metric("liveHeapBytes", "Live heap after playing", bytes -> String.format(Locale.ROOT, "%.1f MB", bytes / MB)));
+
     private Report() {
     }
 
-    static void write(Path out, String minecraft, int warmup, int runs, boolean onlineServices, boolean cold,
+    static void write(Path out, String minecraft, int warmup, int runs, boolean onlineServices, boolean cold, int worldSeconds,
                       Map<String, LaunchSpec> profiles, List<Run> results) throws IOException {
-        String javaVersion = results.stream().filter(Run::succeeded).findFirst()
-                .map(run -> run.values().get("javaVersion").getAsString()).orElse("unknown");
+        if (worldSeconds > 0) {
+            writeWorld(out, minecraft, warmup, runs, cold, worldSeconds, profiles, results);
+            return;
+        }
+        String javaVersion = javaVersion(results);
         StringBuilder md = new StringBuilder();
         md.append("# Quench startup benchmark\n\n");
         md.append(String.format(Locale.ROOT, "Minecraft %s · %s start · %d measured runs per profile after %d warm-up · %s%n%n",
@@ -107,6 +125,66 @@ final class Report {
                     profile, median / 1000, median < TITLE_SCREEN_TARGET_MS ? "under" : "OVER"));
         }
 
+        finish(out, minecraft, javaVersion, results, md);
+    }
+
+    /**
+     * The report for in-game runs: one table of medians, each profile against every other it can
+     * be compared with, and the failures.
+     */
+    private static void writeWorld(Path out, String minecraft, int warmup, int runs, boolean cold, int worldSeconds,
+                                   Map<String, LaunchSpec> profiles, List<Run> results) throws IOException {
+        String javaVersion = javaVersion(results);
+        StringBuilder md = new StringBuilder();
+        md.append("# Quench in-game benchmark\n\n");
+        md.append(String.format(Locale.ROOT, "Minecraft %s · %s start · %d measured runs per profile after %d warm-up · %s%n%n",
+                minecraft, cold ? "cold" : "warm", runs, warmup, LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))));
+        md.append("Machine: ").append(Machine.describe()).append(" · Java ").append(javaVersion).append("\n\n");
+        md.append(String.format(Locale.ROOT, "Each run starts the client straight into the same singleplayer world with quick play, "
+                + "then plays %d s from the moment the world loading screen closes, turning the camera one full circle along the horizon. "
+                + "1280×720 window, no frame cap, no VSync, view and simulation distance 12. "
+                + "Milliseconds per tick are the integrated server's. Live heap is what a full GC leaves after playing, from a class histogram. "
+                + "Figures are medians.%n%n", worldSeconds));
+
+        md.append("## In the world\n\n| Metric |");
+        profiles.keySet().forEach(profile -> md.append(' ').append(profile).append(" |"));
+        md.append("\n| --- |").append(" --- |".repeat(profiles.size())).append('\n');
+        for (Metric metric : WORLD_METRICS) {
+            md.append("| ").append(metric.label()).append(" |");
+            for (String profile : profiles.keySet()) {
+                md.append(' ').append(format(metric, median(values(results, profile, metric.key())))).append(" |");
+            }
+            md.append('\n');
+        }
+        md.append("| Runs |");
+        for (String profile : profiles.keySet()) {
+            long failed = results.stream().filter(r -> r.profile().equals(profile) && !r.succeeded()).count();
+            md.append(' ').append(values(results, profile, "fps").size()).append(failed > 0 ? " (" + failed + " failed)" : "").append(" |");
+        }
+        md.append('\n');
+
+        for (String[] comparison : COMPARISONS) {
+            String profile = comparison[0] + "-client";
+            String baseline = comparison[1] + "-client";
+            if (!profiles.containsKey(profile) || !profiles.containsKey(baseline)) {
+                continue;
+            }
+            md.append("\n## ").append(title(comparison[0])).append(" compared with ").append(title(comparison[1])).append("\n\n");
+            md.append("| Metric | ").append(title(comparison[1])).append(" | ").append(title(comparison[0]))
+                    .append(" | Difference |\n| --- | --- | --- | --- |\n");
+            for (Metric metric : WORLD_METRICS) {
+                double base = median(values(results, baseline, metric.key()));
+                double value = median(values(results, profile, metric.key()));
+                md.append("| ").append(metric.label()).append(" | ").append(format(metric, base)).append(" | ")
+                        .append(format(metric, value)).append(" | ")
+                        .append(String.format(Locale.ROOT, "%+.1f%%", (value - base) / base * 100)).append(" |\n");
+            }
+        }
+        finish(out, minecraft, javaVersion, results, md);
+    }
+
+    /** Lists the failed runs, then writes report.md and results.json and prints the report. */
+    private static void finish(Path out, String minecraft, String javaVersion, List<Run> results, StringBuilder md) throws IOException {
         List<Run> failures = results.stream().filter(r -> !r.succeeded()).toList();
         if (!failures.isEmpty()) {
             md.append("\n## Failed runs\n\n");
@@ -117,6 +195,11 @@ final class Report {
         Files.writeString(out.resolve("results.json"), json(minecraft, javaVersion, results), StandardCharsets.UTF_8);
         System.out.println();
         System.out.print(md);
+    }
+
+    private static String javaVersion(List<Run> results) {
+        return results.stream().filter(Run::succeeded).findFirst()
+                .map(run -> run.values().get("javaVersion").getAsString()).orElse("unknown");
     }
 
     /**

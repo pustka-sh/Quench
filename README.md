@@ -75,6 +75,7 @@ Mojang's online services are made unreachable during runs. The dev account can't
 | `-Pbench.cold=true` | off | Cold start: deletes every loader's caches in the game directories (`.quench`, `.fabric`) before each run. The OS file cache stays warm |
 | `-Pbench.onlineServices=true` | off | Lets the game reach Mojang's online services, so network latency is included |
 | `-Pbench.jvmArgs="-Dx=y ..."` | none | Extra JVM flags for every run, separated by spaces, for diagnostics |
+| `-Pbench.world=30` | off | Client runs go on into a singleplayer world and play it for this many seconds; see [In-game benchmark](#in-game-benchmark) |
 | `-Pbench.acceptEula=true` | off | Writes `eula=true` into the benchmark servers' folders, which accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA). Without it, server benchmarks stop and explain why |
 
 Game windows open and close during client runs, so leave the machine alone while it works.
@@ -115,6 +116,37 @@ Measured on the same machine as above, 2026-11-07, before the class cache, clien
 | Resource reload, warm | 0.99 s | 1.03 s |
 
 So 200 mods start in about half the spec's 20-second budget, warm or cold. The very first launch, with every cache empty and nothing in the OS's file cache, took 12.3 s. The [transform cache](#transform-cache), [unchecked signatures](#minecrafts-signed-jar) and [fast startup](#fast-startup) have since brought the warm start with 200 mods to 7.5 s.
+
+### In-game benchmark
+
+```bash
+./gradlew :bench:benchmark -Pbench.world=30 -Pbench.runs=5
+```
+
+With `-Pbench.world=<seconds>`, client runs don't stop at the title screen. Each one starts straight into a singleplayer world with quick play, and plays it for that many seconds from the moment the world loading screen closes. Meanwhile the camera turns one full circle along the horizon, so every run renders the same views. Then the game ends the way a player quitting does, which saves the world. The report goes to `bench/build/reports/bench-world/report.md`.
+- **The same world for every profile:** the first time, the harness plays the vanilla server's world for 60 s. That world is only a level.dat with the benchmark seed, which the server benchmark creates, so those 60 s generate the terrain in view. The result is kept in `bench/build/bench-world`, and every profile starts each benchmark from a copy of it, at the same spot.
+- **A game folder of its own:** each profile plays in `run-world` next to its usual game folder, with the same mods. The settings these runs need never touch startup runs: a 1280×720 window, no frame cap or VSync, no pausing or slowing down when the window loses focus, view and simulation distance 12, and music off.
+- **What it measures:** the time from process start to being in the world, the world load itself, average FPS and the FPS of the slowest 1% of frames, the 99th-percentile frame time, the integrated server's milliseconds per tick, CPU time while playing, and the live heap after playing.
+- **Stuck runs:** a run that hasn't finished in time gets its threads dumped before it's killed. One that isn't in the world 40 s after quick play also logs what the client is waiting for.
+
+Measured on the same machine as above, 2026-11-09, 30 s in the world, medians. The profiles took turns, 5 runs each. 5 of the 20 runs, none of them vanilla's, ended with the pause menu open, most likely from an Esc press reaching the game's window, and are left out:
+
+| | Vanilla | Quench | Fabric 0.20.1 | Quench, 200 mods |
+| --- | --- | --- | --- | --- |
+| Process start → in the world | 9.77 s | 6.92 s | 10.26 s | 9.50 s |
+| World load | 3.25 s | 2.43 s | 3.35 s | 2.49 s |
+| Average FPS | 843 | 836 | 810 | 812 |
+| FPS of the slowest 1% of frames | 163 | 157 | 148 | 154 |
+| Milliseconds per tick | 4.96 ms | 5.19 ms | 5.12 ms | 5.33 ms |
+| CPU time while playing | 73.1 s | 73.1 s | 73.6 s | 74.5 s |
+| Live heap after playing | 469.5 MB | 440.5 MB | 466.3 MB | 501.7 MB |
+
+- **Joining a world:** Quench is in the world 2.9 s sooner than vanilla and 3.3 s sooner than Fabric. With 200 mods it's still sooner than vanilla with none. The world load itself takes a quarter less time, since the integrated server's classes come from the transform cache too.
+- **Playing:** FPS and CPU time match vanilla's within run-to-run noise, about ±5% here; in an earlier session, vanilla had the lowest FPS of the three. So Quench costs nothing per frame.
+- **Ticks:** Quench's average tick was 0.2–0.4 ms slower than vanilla's in both sessions, while its 95th percentile was faster. But each profile's world goes its own way once mobs spawn at random, so this doesn't yet answer the spec's tick-overhead question. That needs a world where nothing spawns at random.
+- **Memory:** after playing, Quench holds 29 MB less than vanilla and 26 MB less than Fabric, 6% less. The spec's target is 20% less than Fabric.
+
+The in-game benchmark found a bug on its first runs. Fast startup's loading screen fade could start below zero on the client's clock, which starts near zero, so the loading screen never closed. That happened in 6 of 41 launches straight into a world; fast startup now never starts the fade below zero.
 
 Almost all of what the mods add happens between Minecraft's `main` and the resource reload, on the main thread, while Mixin starts, Minecraft bootstraps and the mods' entrypoints run. Profiled with JFR, the mods' extra time there is roughly:
 - **Reading their classes:** a third, inflating each from its jar.
