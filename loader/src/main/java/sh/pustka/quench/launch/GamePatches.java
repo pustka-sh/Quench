@@ -33,6 +33,9 @@ final class GamePatches {
     private static final ClassDesc ANNEAL = ClassDesc.of("sh.pustka.quench.impl.anneal.Anneal");
     private static final ClassDesc ITEM_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.ItemPlaceholders");
     private static final ClassDesc ENTITY_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.EntityPlaceholders");
+    private static final ClassDesc FAST_STARTUP = ClassDesc.of("sh.pustka.quench.impl.FastStartup");
+    private static final ClassDesc CLIENT_STARTUP = ClassDesc.of("sh.pustka.quench.impl.client.ClientStartup");
+    private static final MethodTypeDesc NO_ARGS = MethodTypeDesc.of(ConstantDescs.CD_void);
     private static final String GUI = "net/minecraft/client/gui/GuiGraphicsExtractor";
     private static final String TEXT = "(Lnet/minecraft/client/gui/Font;Ljava/lang/String;III)V";
 
@@ -48,8 +51,135 @@ final class GamePatches {
         patches.addAll(atlasCache());
         patches.addAll(modelCache());
         patches.addAll(shaderCache());
+        patches.addAll(fastStartup(true));
         patches.addAll(List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen()));
         return List.copyOf(patches);
+    }
+
+    /**
+     * Vanilla's startup work moved off the main thread, or done once instead of thousands of
+     * times, unless {@code -Dquench.fastStartup=false}; see {@code FastStartup}. The client's
+     * loading screen also fades out sooner, unless {@code -Dquench.loadingScreen=vanilla}.
+     */
+    private static List<ClassPatch> fastStartup(boolean client) {
+        List<ClassPatch> patches = new ArrayList<>();
+        if (!"false".equalsIgnoreCase(System.getProperty("quench.fastStartup"))) {
+            patches.add(client ? clientLibraries() : serverCrashPreload());
+            patches.add(blockCaches());
+            // The center and rigid support types; enum constants with bodies are numbered in order
+            patches.add(supportCheck("net.minecraft.world.level.block.SupportType$2"));
+            patches.add(supportCheck("net.minecraft.world.level.block.SupportType$3"));
+        }
+        if (client && !"vanilla".equalsIgnoreCase(System.getProperty("quench.loadingScreen", "short"))) {
+            patches.add(loadingScreen());
+        }
+        return patches;
+    }
+
+    /**
+     * In the client's main: the native libraries load on a thread of their own while the main
+     * thread bootstraps, the crash report warm-up runs after them on another, and the main thread
+     * waits for the libraries just before {@code ClientBootstrap}, the first code that needs them.
+     * The three changes are made together or not at all.
+     */
+    private static ClassPatch clientLibraries() {
+        return new ClassPatch("net.minecraft.client.main.Main", "load native libraries and preload crash reports off the main thread",
+                applied -> inMethod("main", "([Ljava/lang/String;)V", new CodeTransform() {
+                    private boolean loads;
+                    private boolean preloads;
+                    private boolean waits;
+
+                    @Override
+                    public void accept(CodeBuilder code, CodeElement element) {
+                        if (isCall(element, "com/mojang/blaze3d/platform/NativeLibrariesBootstrap", "loadLibraries", "()V")) {
+                            code.invokestatic(CLIENT_STARTUP, "loadLibrariesInBackground", NO_ARGS);
+                            loads = true;
+                        } else if (isCall(element, "net/minecraft/CrashReport", "preload", "()V")) {
+                            code.invokestatic(FAST_STARTUP, "preloadCrashReport", NO_ARGS);
+                            preloads = true;
+                        } else if (loads && !waits && isCall(element, "net/minecraft/client/ClientBootstrap", "bootstrap", "()V")) {
+                            code.invokestatic(CLIENT_STARTUP, "awaitLibraries", NO_ARGS);
+                            code.with(element);
+                            waits = true;
+                        } else {
+                            code.with(element);
+                        }
+                    }
+
+                    @Override
+                    public void atEnd(CodeBuilder code) {
+                        if (loads && preloads && waits) {
+                            applied.run();
+                        }
+                    }
+                }));
+    }
+
+    /** In the dedicated server's main, the crash report warm-up runs on a thread of its own. */
+    private static ClassPatch serverCrashPreload() {
+        return new ClassPatch("net.minecraft.server.Main", "preload crash reports off the main thread",
+                applied -> inMethod("main", "([Ljava/lang/String;)V", (code, element) -> {
+                    if (isCall(element, "net/minecraft/CrashReport", "preload", "()V")) {
+                        code.invokestatic(FAST_STARTUP, "preloadCrashReport", NO_ARGS);
+                        applied.run();
+                    } else {
+                        code.with(element);
+                    }
+                }));
+    }
+
+    /**
+     * Brackets the loop in {@code Blocks} that builds every block state's cache, its only use of
+     * {@code SolidDebugger.runAndDump}, so the support checks made in it are remembered.
+     */
+    private static ClassPatch blockCaches() {
+        return new ClassPatch("net.minecraft.world.level.block.state.SolidDebugger", "remember support checks while block state caches are built",
+                applied -> inMethod("runAndDump", "(Ljava/lang/Runnable;)V", new CodeTransform() {
+                    @Override
+                    public void atStart(CodeBuilder code) {
+                        code.invokestatic(FAST_STARTUP, "beginBlockCaches", NO_ARGS);
+                    }
+
+                    @Override
+                    public void accept(CodeBuilder code, CodeElement element) {
+                        if (element instanceof ReturnInstruction) {
+                            code.invokestatic(FAST_STARTUP, "endBlockCaches", NO_ARGS);
+                            applied.run();
+                        }
+                        code.with(element);
+                    }
+                }));
+    }
+
+    /** Sends one of vanilla's support checks through {@code FastStartup}, which reuses checks of the same shapes. */
+    private static ClassPatch supportCheck(String className) {
+        MethodTypeDesc join = MethodTypeDesc.ofDescriptor(
+                "(Lnet/minecraft/world/phys/shapes/VoxelShape;Lnet/minecraft/world/phys/shapes/VoxelShape;Lnet/minecraft/world/phys/shapes/BooleanOp;)Z");
+        return new ClassPatch(className, "reuse support checks of shapes already checked",
+                applied -> inMethod("isSupporting",
+                        "(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/Direction;)Z",
+                        (code, element) -> {
+                            if (isCall(element, "net/minecraft/world/phys/shapes/Shapes", "joinIsNotEmpty", join.descriptorString())) {
+                                code.invokestatic(FAST_STARTUP, "joinIsNotEmpty", join);
+                                applied.run();
+                            } else {
+                                code.with(element);
+                            }
+                        }));
+    }
+
+    /** Has the loading screen's fade-out start from a time {@code ClientStartup} moves back, so the logo leaves sooner. */
+    private static ClassPatch loadingScreen() {
+        return new ClassPatch("net.minecraft.client.gui.screens.LoadingOverlay", "fade the loading screen out sooner",
+                applied -> inMethod("tick", "()V", (code, element) -> {
+                    if (element instanceof FieldInstruction field && field.opcode() == Opcode.PUTFIELD
+                            && field.owner().asInternalName().equals("net/minecraft/client/gui/screens/LoadingOverlay")
+                            && field.name().equalsString("fadeOutStart")) {
+                        code.invokestatic(CLIENT_STARTUP, "fadeOutStart", MethodTypeDesc.of(ConstantDescs.CD_long, ConstantDescs.CD_long));
+                        applied.run();
+                    }
+                    code.with(element);
+                }));
     }
 
     /** The shader cache's hooks, unless {@code -Dquench.shaderCache=false} turns it off; see {@code ShaderCache}. */
@@ -397,6 +527,7 @@ final class GamePatches {
         List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
         patches.addAll(crashReports());
         patches.addAll(anneal());
+        patches.addAll(fastStartup(false));
         patches.add(serverBrand());
         return List.copyOf(patches);
     }

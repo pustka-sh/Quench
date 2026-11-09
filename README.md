@@ -114,7 +114,7 @@ Measured on the same machine as above, 2026-11-07, before the class cache, clien
 | `main` → resource reload, warm | 4.48 s | 6.55 s |
 | Resource reload, warm | 0.99 s | 1.03 s |
 
-So 200 mods start in about half the spec's 20-second budget, warm or cold. The very first launch, with every cache empty and nothing in the OS's file cache, took 12.3 s.
+So 200 mods start in about half the spec's 20-second budget, warm or cold. The very first launch, with every cache empty and nothing in the OS's file cache, took 12.3 s. The [transform cache](#transform-cache), [unchecked signatures](#minecrafts-signed-jar) and [fast startup](#fast-startup) have since brought the warm start with 200 mods to 7.5 s.
 
 Almost all of what the mods add happens between Minecraft's `main` and the resource reload, on the main thread, while Mixin starts, Minecraft bootstraps and the mods' entrypoints run. Profiled with JFR, the mods' extra time there is roughly:
 - **Reading their classes:** a third, inflating each from its jar.
@@ -392,6 +392,38 @@ Measured on the same machine as the benchmarks, 2026-11-08, client to the title 
 | --- | --- | --- |
 | Warm start | 7.44 → 7.24 s | 9.50 → 9.31 s |
 | Live heap | 232.4 → 213.4 MB | 301.3 → 281.1 MB |
+
+### Fast startup
+
+Some of vanilla's own startup work runs on the main thread without needing to. Quench moves it or does it once, and vanilla's results stay the same:
+- **Native libraries:** the client loads its native libraries (LWJGL, SDL, OpenAL, shaderc and others, each one unpacked and checked against its jar) on a thread of their own while the main thread bootstraps the game, which needs none of them. The main thread waits for them just before `ClientBootstrap`, the first code that does. Vanilla already loads them in a shuffled order, so none of them depends on what loads alongside it.
+- **Crash report warm-up:** as it starts, vanilla reserves memory for a crash and builds a throwaway crash report, which gathers details about the system. Client and server now do that on a thread of its own; on the client it waits for the native libraries, which set up the folder JNA unpacks itself into.
+- **Block state caches:** every block state's cache checks which of its faces can hold up things placed on them, and most of those checks repeat, because thousands of states share the same shapes. While vanilla builds the caches, each check of a pair of shapes is made once and reused: 53,178 made and 373,110 reused. A check depends on nothing but the two shapes, which never change, so the answer can't differ; `-Dquench.fastStartup.verify=true` compares every reused answer with a fresh check anyway.
+- **Loading screen:** once loading finishes, vanilla keeps the Mojang logo up for a second, then fades it out over another. By default Quench starts the fade at once and makes it 0.3 s long.
+
+Measured on the same machine as the benchmarks, 2026-11-09, medians. This version and the one before took turns, 5 warm runs each:
+
+| | Before | After |
+| --- | --- | --- |
+| Client to the title screen, no mods | 7.84 s | 5.08 s |
+| The same, with vanilla's loading screen | 7.84 s | 6.78 s |
+| Client to the title screen, 200 mods | 10.34 s | 7.52 s |
+| Dedicated server to "Done" | 4.69 s | 3.82 s |
+
+The client now reaches the resource reload 1.1–1.2 s sooner, and the loading screen leaves 0.3 s after loading finishes instead of 2 s. CPU time fell by 1.6 s, and the live heap didn't change.
+
+Three costs are left as they are:
+- **Vulkan check:** vanilla checks whether Vulkan works, about 0.3 s, even though it then runs on OpenGL. The result goes only into crash reports and Mojang's telemetry, so skipping it would report something untrue.
+- **Display modes:** every monitor's fullscreen modes are listed as the window opens, about 0.1 s.
+- **The rest of the block state caches:** they're built inside the `Blocks` class's static initializer, where spreading the work across threads risks a deadlock.
+
+| System property | What it does |
+| --- | --- |
+| `-Dquench.loadingScreen=short` | The default: the logo fades out as soon as loading finishes, over 0.3 s |
+| `-Dquench.loadingScreen=instant` | No fade: the title screen appears as soon as loading finishes |
+| `-Dquench.loadingScreen=vanilla` | Vanilla's loading screen: the logo stays a second, then fades over another |
+| `-Dquench.fastStartup=false` | Loads native libraries, warms up crash reports and makes support checks as vanilla does |
+| `-Dquench.fastStartup.verify=true` | Compares every reused support check with a fresh one, and logs how many were made and reused |
 
 ### Atlas cache
 
