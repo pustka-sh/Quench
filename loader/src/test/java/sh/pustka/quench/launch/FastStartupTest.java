@@ -27,7 +27,7 @@ class FastStartupTest {
     @BeforeEach
     void clearProperties() {
         for (String key : List.of("fake.libraries.thread", "fake.libraries.loaded", "fake.crash.preload.thread",
-                "fake.clientBootstrap.librariesLoaded")) {
+                "fake.crash.preload.fromQuench", "fake.clientBootstrap.librariesLoaded")) {
             System.clearProperty(key);
         }
         System.setProperty("quench.version", "test");
@@ -45,6 +45,8 @@ class FastStartupTest {
             assertEquals("Quench native libraries", System.getProperty("fake.libraries.thread"));
             assertEquals("true", System.getProperty("fake.clientBootstrap.librariesLoaded"), "ClientBootstrap waits for the libraries");
             assertEquals("Quench crash report preload", awaitProperty("fake.crash.preload.thread"));
+            // Quench's crash blame would read its code on the throwaway report's stack as a crash in Quench
+            assertEquals("false", System.getProperty("fake.crash.preload.fromQuench"));
         }
     }
 
@@ -54,6 +56,7 @@ class FastStartupTest {
             loader.loadClass("net.minecraft.server.Main").getMethod("main", String[].class).invoke(null, (Object) new String[0]);
 
             assertEquals("Quench crash report preload", awaitProperty("fake.crash.preload.thread"));
+            assertEquals("false", System.getProperty("fake.crash.preload.fromQuench"));
         }
     }
 
@@ -101,6 +104,22 @@ class FastStartupTest {
             // The default, short: the fade-out's clock starts 1.7 s back, leaving 0.3 s of its 2 s
             long started = now - (long) overlayClass.getMethod("fadeOutStart").invoke(overlay);
             assertTrue(Math.abs(started - 1700) < 250, "the fade-out started " + started + " ms ago");
+        }
+    }
+
+    @Test
+    void loadingScreenStillFadesWhenTheClockIsYoung() throws Exception {
+        // The client's clock starts near zero, so loading can finish before it reads 1.7 s
+        System.setProperty("fake.util.millis", "1000");
+        try (GameClassLoader loader = loader(GamePatches.client())) {
+            Class<?> overlayClass = loader.loadClass("net.minecraft.client.gui.screens.LoadingOverlay");
+            Object overlay = overlayClass.getConstructor().newInstance();
+            overlayClass.getMethod("tick").invoke(overlay);
+
+            // The overlay reads a start below zero as a fade that never began, and stays forever
+            assertEquals(0L, overlayClass.getMethod("fadeOutStart").invoke(overlay));
+        } finally {
+            System.clearProperty("fake.util.millis");
         }
     }
 

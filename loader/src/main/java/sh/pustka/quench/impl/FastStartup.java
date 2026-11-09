@@ -44,17 +44,12 @@ public final class FastStartup {
      * hundred milliseconds. Nothing waits for it, so it runs on a thread of its own.
      */
     public static void preloadCrashReport() {
-        CompletableFuture<?> before = beforePreload;
-        Thread.ofPlatform().daemon().name("Quench crash report preload").start(() -> {
-            // The client's native libraries set up the folder JNA unpacks itself into, and the
-            // report's system details use JNA
-            before.handle((result, failure) -> null).join();
-            try {
-                CrashReport.preload();
-            } catch (Throwable t) {
-                LOGGER.warn("Couldn't preload crash reports", t);
-            }
-        });
+        // It waits for the client's native libraries, which set up the folder JNA unpacks itself
+        // into; the report's system details use JNA. CrashReport.preload is then the thread's
+        // whole task, so the throwaway report's stack has no Quench code in it, which Quench's
+        // crash blame would take for a crash in Quench.
+        beforePreload.whenComplete((result, failure) ->
+                Thread.ofPlatform().daemon().name("Quench crash report preload").start(CrashReport::preload));
     }
 
     /** Called as vanilla starts building every block state's cache, from {@code SolidDebugger.runAndDump}. */

@@ -70,9 +70,14 @@ public final class ClientStartup {
      * Replaces the time the loading screen starts fading out from. Vanilla holds the logo for a
      * second after loading finishes, fades it over the next second and removes it at two, so a
      * start set 1.7 s back leaves only the last 0.3 s of the fade.
+     *
+     * <p>Never below zero: the client's clock counts from when its window system started, so it
+     * can read under 1.7 s when loading finishes, and the overlay takes any start below zero for
+     * a fade that hasn't begun. It would then never fade, and the game would wait behind it
+     * forever. Starting at zero instead only makes that fade a little longer.
      */
     public static long fadeOutStart(long now) {
-        return now - FADE_SKIP_MS;
+        return Math.max(0, now - FADE_SKIP_MS);
     }
 
     private static long fadeSkip(String setting) {
