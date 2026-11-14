@@ -53,7 +53,7 @@ The loader's tests run against a small fake game jar built from [`loader/src/fak
 ./gradlew :bench:benchmark -Pbench.acceptEula=true
 ```
 
-This times Minecraft starting up three ways, all with no mods: vanilla, through Quench, and through Fabric Loader. A fourth profile adds 200 mods ([Startup with 200 mods](#startup-with-200-mods)). It measures what the spec's success metrics define:
+This times Minecraft starting up three ways, all with no mods: vanilla, through Quench, and through Fabric Loader. A fourth profile adds 200 generated mods, or any other count ([Startup with mods](#startup-with-mods)). It measures what the spec's success metrics define:
 - **Client:** from process start to the title screen, the moment the loading overlay is gone.
 - **Server:** from process start to the "Done" line.
 
@@ -84,7 +84,7 @@ Every run is launched with exactly the command Tongs would use: `clientLaunchSpe
 
 The [`bench/fabric`](bench/fabric) profile starts the game the way Fabric's installer sets it up for the official launcher. It uses vanilla's arguments plus the libraries and main classes from Fabric's own launcher profile for that version. Fabric Loader 0.20.1 is pinned so results stay comparable over time.
 
-### Startup with 200 mods
+### Startup with mods
 
 ```bash
 ./gradlew :bench:benchmark -Pbench.profiles=quench,quench-mods -Pbench.sides=client
@@ -105,17 +105,25 @@ That's 3,000 blocks and items, 3,000 textures, 9,000 classes and 600 Mixins, in 
 | `-Pbench.mods.items=N` | 5 | Items per mod |
 | `-Pbench.mods.classes=N` | 40 | Classes each mod loads as it starts |
 
-Measured on the same machine as above, 2026-11-07, before the class cache, client to the title screen, medians:
+To measure another count, generate that many first, such as `./gradlew :bench:mods:generateMods -Pbench.mods=50`. A smaller count writes the same first mods byte for byte, so counts compare directly. Generating 200 again restores the full set.
 
-| | No mods | 200 mods |
-| --- | --- | --- |
-| Warm start, 5 runs | 8.42 s | 10.82 s |
-| Cold start (`-Pbench.cold=true`), 3 runs | 8.63 s | 11.16 s |
-| Process start → Minecraft's `main`, warm | 0.83 s | 1.13 s |
-| `main` → resource reload, warm | 4.48 s | 6.55 s |
-| Resource reload, warm | 0.99 s | 1.03 s |
+Measured on the same machine as above, 2026-11-14, client to the title screen, medians. The 50 mods are the 200-mod set's first 50:
 
-So 200 mods start in about half the spec's 20-second budget, warm or cold. The very first launch, with every cache empty and nothing in the OS's file cache, took 12.3 s. The [transform cache](#transform-cache), [unchecked signatures](#minecrafts-signed-jar) and [fast startup](#fast-startup) have since brought the warm start with 200 mods to 7.5 s.
+| | No mods | 50 mods | 200 mods |
+| --- | --- | --- | --- |
+| Warm start, 5 runs | 4.69 s | 5.38 s | 6.53 s |
+| Cold start (`-Pbench.cold=true`), 3 runs | 5.41 s | 6.02 s | 7.57 s |
+| Process start → Minecraft's `main`, warm | 0.61 s | 0.85 s | 0.89 s |
+| `main` → resource reload, warm | 2.75 s | 3.27 s | 4.30 s |
+| Resource reload, warm | 0.77 s | 0.90 s | 1.01 s |
+| Live heap at the title screen, warm | 153 MB | 171 MB | 220 MB |
+| Classes loaded | 24,995 | 29,748 | 41,921 |
+
+- **The 20-second budget:** it holds at every mod count, warm or cold. 200 mods use about a third of it.
+- **Where mods cost:** 50 mods add 0.24 s before Minecraft's `main`, and 200 add only 0.28 s. That part is mostly paid once, such as starting Mixin, which Quench skips when no mod has Mixins. The rest comes before the resource reload, as mods' classes load, their Mixins apply and their blocks and items register.
+- **Memory:** each mod adds about a third of a megabyte to the live heap.
+
+On 2026-11-07, before the class cache, 200 mods took 10.82 s warm and 11.16 s cold. The very first launch then, with every cache empty and nothing in the OS's file cache, took 12.3 s. The [transform cache](#transform-cache), [unchecked signatures](#minecrafts-signed-jar), [fast startup](#fast-startup) and the [memory](#memory) work have since taken 4.3 s off the warm start with 200 mods.
 
 ### In-game benchmark
 
@@ -152,6 +160,7 @@ Measured on the same machine as above, 2026-11-13, 30 s in the world, medians. T
   - **Only with ZGC:** these profiles run with ZGC. With G1 instead, Quench's ticks match vanilla's to within 1%, run after run. With ZGC, vanilla's random ticks come out faster than with G1 every time, and Quench's only in some runs. That points at where the collector puts the freshly loaded chunks in memory, which the loop reads all over every tick.
   - **Fixed as the world loads:** logging ZGC's collections over 12 runs, each run's random-tick time settles within its first few seconds in the world and then holds to the end. No collection after joining shifts it beyond the second-to-second noise, minor or major. The collections around the world load also look the same in Quench's fast and slow runs: in its slowest and fastest, the last collection before joining came 1.0 and 0.9 s before it, and the first one after came at 2.1 and 2.0 s, with 338 and 343 MB live. So it isn't how much the collector does, or when.
   - **Ruled out:** compiled code, a full collection after joining, which core the server thread runs on, and each of Quench's features switched off on its own. Joining the world 3 s later, as late as vanilla does, still left 3 of 6 runs slow. What's left is finer than the collector's logs show, such as which objects end up next to each other in memory. Pinning that down needs the CPU's cache and TLB miss counters.
+- **With 50 mods:** measured 2026-11-14 right after Quench without mods, 5 runs each, from the same world, with the 50 mods from [Startup with mods](#startup-with-mods). Quench was in the world 0.85 s later, at 7.26 s, and the world load took 0.14 s of that. Average FPS stayed the same. The live heap after playing grew 16 MB, to 386 MB, still less than Fabric holds with no mods. Ticks took 2.39 ms against 2.65 ms without mods. That fits the tick gap depending on what the heap holds when the world loads, since 50 mods give the collector more to clear first, as vanilla's startup does, but it doesn't prove it.
 
 The in-game benchmark found a bug on its first runs. Fast startup's loading screen fade could start below zero on the client's clock, which starts near zero, so the loading screen never closed. That happened in 6 of 41 launches straight into a world; fast startup now never starts the fade below zero.
 
