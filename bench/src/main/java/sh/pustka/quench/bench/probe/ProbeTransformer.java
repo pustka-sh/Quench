@@ -108,11 +108,29 @@ final class ProbeTransformer implements ClassFileTransformer {
             "net/minecraft/server/MinecraftServer", List.of(
                     new MethodPatch("tickServer", "(Ljava/util/function/BooleanSupplier;)V", callAround("tickStart", "tickEnd"))));
 
+    /**
+     * With {@code -Dquench.probe.phases=true}, the parts of the integrated server's tick, each timed
+     * per tick: about 20 calls a tick, since each probe call costs a reflective lookup.
+     */
+    private static final Map<String, List<MethodPatch>> PHASE_PATCHES = Map.of(
+            "net/minecraft/server/level/ServerChunkCache", List.of(
+                    new MethodPatch("tick", "(Ljava/util/function/BooleanSupplier;Z)V", callAround("chunkCacheStart", "chunkCacheEnd")),
+                    new MethodPatch("tickChunks", "()V", callAround("chunkTicksStart", "chunkTicksEnd"))),
+            "net/minecraft/server/level/ChunkMap", List.of(
+                    new MethodPatch("tick", "(Ljava/util/function/BooleanSupplier;)V", callAround("chunkMapStart", "chunkMapEnd"))),
+            "net/minecraft/world/level/entity/EntityTickList", List.of(
+                    new MethodPatch("forEach", "(Ljava/util/function/Consumer;)V", callAround("entitiesStart", "entitiesEnd"))),
+            "net/minecraft/world/level/Level", List.of(
+                    new MethodPatch("tickBlockEntities", "()V", callAround("blockEntitiesStart", "blockEntitiesEnd"))),
+            "net/minecraft/server/network/ServerConnectionListener", List.of(
+                    new MethodPatch("tick", "()V", callAround("networkStart", "networkEnd"))));
+
     @Override
     public byte[] transform(ClassLoader loader, String className, Class<?> redefined, ProtectionDomain domain, byte[] bytes) {
         List<MethodPatch> patches = className == null ? null
                 : PATCHES.containsKey(className) ? PATCHES.get(className)
-                : Probe.WORLD_SECONDS > 0 ? WORLD_PATCHES.get(className)
+                : Probe.WORLD_SECONDS > 0 && WORLD_PATCHES.containsKey(className) ? WORLD_PATCHES.get(className)
+                : Probe.WORLD_SECONDS > 0 && Probe.PHASES_TIMED ? PHASE_PATCHES.get(className)
                 : null;
         if (patches == null) {
             return null;

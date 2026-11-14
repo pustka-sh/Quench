@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,6 +50,16 @@ public final class Probe {
      * the run that first generates the benchmark world uses them to fix its game rules.
      */
     private static final String WORLD_COMMANDS = System.getProperty("quench.probe.worldCommands", "");
+    /**
+     * Milliseconds quick play waits before joining the world, from {@code -Dquench.probe.joinDelay}:
+     * for testing how the timing of the join changes the game's compiled code, and its ticks.
+     */
+    private static final long JOIN_DELAY_MS = Long.getLong("quench.probe.joinDelay", 0);
+    /**
+     * Seconds into the world at which the probe runs one full garbage collection, from
+     * {@code -Dquench.probe.gcAt}: for testing how the heap's layout after loading affects ticks.
+     */
+    private static final double GC_AT_SECONDS = Double.parseDouble(System.getProperty("quench.probe.gcAt", "0"));
     private static final AtomicBoolean MARKED = new AtomicBoolean();
     /** Milliseconds from process start to each startup phase, in the order they happened. */
     private static final Map<String, Long> PHASES = Collections.synchronizedMap(new LinkedHashMap<>());
@@ -76,10 +87,21 @@ public final class Probe {
      * or ran at a lower clock. Null where there's no such counter.
      */
     private static final MethodHandle THREAD_CYCLES = threadCycleCounter();
+    /** Windows' {@code GetCurrentProcessorNumber}, for logging which processor ticks and frames run on; null elsewhere. */
+    private static final MethodHandle PROCESSOR_NUMBER = processorNumber();
+    /** The processor the render thread ran its latest frame on. */
+    private static volatile int renderProcessor = -1;
     /** Where {@code QueryThreadCycleTime} writes; only the server thread reads it, in its ticks. */
     private static final MemorySegment CYCLES_OUT = THREAD_CYCLES == null ? null : Arena.global().allocate(ValueLayout.JAVA_LONG);
     private static long tickStartNanos;
     private static long tickStartCycles;
+    /** With {@code -Dquench.probe.phases=true}, each tick's parts are timed too, and logged with the ticks. */
+    static final boolean PHASES_TIMED = Boolean.getBoolean("quench.probe.phases");
+    /** The parts of a tick, in the order they're logged. */
+    private static final String[] PHASE_NAMES = {"chunkCache", "chunkTicks", "chunkMap", "entities", "blockEntities", "network"};
+    private static final long[] phaseStarts = new long[PHASE_NAMES.length];
+    private static final long[] phaseNanos = new long[PHASE_NAMES.length];
+    private static Thread serverThread;
     private static Field playerField;
     private static Method setYRot;
     private static Method setXRot;
@@ -106,6 +128,14 @@ public final class Probe {
         }
         if ("quickPlay".equals(name) && WORLD_SECONDS > 0) {
             reportIfStuck();
+            if (JOIN_DELAY_MS > 0) {
+                // Holds the client on the loading screen before it joins; the world load measured includes this
+                try {
+                    Thread.sleep(JOIN_DELAY_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 
@@ -195,6 +225,18 @@ public final class Probe {
         if (!WORLD_COMMANDS.isBlank()) {
             runCommands(screen);
         }
+        if (GC_AT_SECONDS > 0) {
+            // A full collection, on a thread of its own so no game thread waits for it
+            Thread.ofPlatform().daemon().name("probe-gc").start(() -> {
+                try {
+                    Thread.sleep((long) (GC_AT_SECONDS * 1000));
+                    System.gc();
+                    System.err.println("[probe] full GC done " + GC_AT_SECONDS + " s into the world");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
     }
 
     /** Runs {@link #WORLD_COMMANDS} on the integrated server's thread, as its console would. */
@@ -231,6 +273,9 @@ public final class Probe {
         if (!inWorld) {
             return;
         }
+        if (PROCESSOR_NUMBER != null) {
+            renderProcessor = processor();
+        }
         long now = System.nanoTime();
         FRAME_NANOS.add(now - lastFrameNanos);
         lastFrameNanos = now;
@@ -243,6 +288,8 @@ public final class Probe {
 
     /** Called as the integrated server starts a tick. */
     public static void tickStart(Object server) {
+        serverThread = Thread.currentThread();
+        Arrays.fill(phaseNanos, 0);
         tickStartNanos = inWorld ? System.nanoTime() : 0;
         tickStartCycles = TICKS_LOGGED && inWorld ? threadCycles() : -1;
     }
@@ -256,7 +303,15 @@ public final class Probe {
             TICK_NANOS.add(length);
             // Every 200th tick also counts the server's entities, on its own thread, after the tick
             long entities = TICKS_LOGGED && TICK_LOG.size() % 200 == 0 ? countEntities(server) : -1;
-            TICK_LOG.add(new long[] {start - worldStartNanos, length, entities, cycles});
+            long[] row = new long[6 + PHASE_NAMES.length];
+            row[0] = start - worldStartNanos;
+            row[1] = length;
+            row[2] = entities;
+            row[3] = cycles;
+            System.arraycopy(phaseNanos, 0, row, 4, PHASE_NAMES.length);
+            row[4 + PHASE_NAMES.length] = PROCESSOR_NUMBER == null ? -1 : processor();
+            row[5 + PHASE_NAMES.length] = renderProcessor;
+            TICK_LOG.add(row);
         }
     }
 
@@ -277,6 +332,92 @@ public final class Probe {
         } catch (Throwable t) {
             System.err.println("[probe] no thread cycle counts: " + t);
             return null;
+        }
+    }
+
+    // The parts of a server tick, timed on the server thread only: the client ticks its own level's
+    // entities and block entities through the same methods
+    public static void chunkCacheStart(Object owner) {
+        phaseStart(0);
+    }
+
+    public static void chunkCacheEnd(Object owner) {
+        phaseEnd(0);
+    }
+
+    public static void chunkTicksStart(Object owner) {
+        phaseStart(1);
+    }
+
+    public static void chunkTicksEnd(Object owner) {
+        phaseEnd(1);
+    }
+
+    public static void chunkMapStart(Object owner) {
+        phaseStart(2);
+    }
+
+    public static void chunkMapEnd(Object owner) {
+        phaseEnd(2);
+    }
+
+    public static void entitiesStart(Object owner) {
+        phaseStart(3);
+    }
+
+    public static void entitiesEnd(Object owner) {
+        phaseEnd(3);
+    }
+
+    public static void blockEntitiesStart(Object owner) {
+        phaseStart(4);
+    }
+
+    public static void blockEntitiesEnd(Object owner) {
+        phaseEnd(4);
+    }
+
+    public static void networkStart(Object owner) {
+        phaseStart(5);
+    }
+
+    public static void networkEnd(Object owner) {
+        phaseEnd(5);
+    }
+
+    private static void phaseStart(int phase) {
+        if (inWorld && Thread.currentThread() == serverThread) {
+            phaseStarts[phase] = System.nanoTime();
+        }
+    }
+
+    private static void phaseEnd(int phase) {
+        if (inWorld && Thread.currentThread() == serverThread && phaseStarts[phase] != 0) {
+            phaseNanos[phase] += System.nanoTime() - phaseStarts[phase];
+            phaseStarts[phase] = 0;
+        }
+    }
+
+    private static MethodHandle processorNumber() {
+        if (!TICKS_LOGGED || !System.getProperty("os.name", "").startsWith("Windows")) {
+            return null;
+        }
+        try {
+            SymbolLookup kernel32 = SymbolLookup.libraryLookup("kernel32", Arena.global());
+            return Linker.nativeLinker().downcallHandle(kernel32.find("GetCurrentProcessorNumber").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        } catch (Throwable t) {
+            System.err.println("[probe] no processor numbers: " + t);
+            return null;
+        }
+    }
+
+    /** The processor the calling thread is running on, or -1. */
+    private static int processor() {
+        try {
+            return (int) PROCESSOR_NUMBER.invokeExact();
+        } catch (Throwable t) {
+            return -1;
         }
     }
 
@@ -426,12 +567,24 @@ public final class Probe {
                 Files.writeString(output.resolveSibling(output.getFileName() + ".histogram.txt"), histogram);
             }
             if (Boolean.getBoolean("quench.probe.ticks")) {
-                StringBuilder csv = new StringBuilder("startNanos,lengthNanos,entities,cycles\n");
+                StringBuilder csv = new StringBuilder("startNanos,lengthNanos,entities,cycles");
+                if (PHASES_TIMED) {
+                    for (String phase : PHASE_NAMES) {
+                        csv.append(',').append(phase).append("Nanos");
+                    }
+                }
+                csv.append(",serverCpu,renderCpu").append('\n');
                 synchronized (TICK_LOG) {
                     for (long[] tick : TICK_LOG) {
                         csv.append(tick[0]).append(',').append(tick[1])
                                 .append(',').append(tick[2] < 0 ? "" : Long.toString(tick[2]))
-                                .append(',').append(tick[3] < 0 ? "" : Long.toString(tick[3])).append('\n');
+                                .append(',').append(tick[3] < 0 ? "" : Long.toString(tick[3]));
+                        if (PHASES_TIMED) {
+                            for (int i = 4; i < 4 + PHASE_NAMES.length; i++) {
+                                csv.append(',').append(tick[i]);
+                            }
+                        }
+                        csv.append(',').append(tick[4 + PHASE_NAMES.length]).append(',').append(tick[5 + PHASE_NAMES.length]).append('\n');
                     }
                 }
                 Files.writeString(output.resolveSibling(output.getFileName() + ".ticks.csv"), csv);
