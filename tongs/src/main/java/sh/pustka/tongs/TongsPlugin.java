@@ -1,8 +1,11 @@
 package sh.pustka.tongs;
 
+import java.io.File;
+import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.gradle.StartParameter;
 import org.gradle.api.Action;
@@ -16,11 +19,14 @@ import org.gradle.api.artifacts.ExternalModuleDependency;
 import org.gradle.api.artifacts.ResolvableConfiguration;
 import org.gradle.api.artifacts.dsl.DependencyFactory;
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository;
+import org.gradle.api.attributes.AttributeContainer;
 import org.gradle.api.attributes.Bundling;
 import org.gradle.api.attributes.Category;
 import org.gradle.api.attributes.LibraryElements;
 import org.gradle.api.attributes.Usage;
 import org.gradle.api.attributes.java.TargetJvmEnvironment;
+import org.gradle.api.file.Directory;
+import org.gradle.api.file.FileCollection;
 import org.gradle.api.model.ObjectFactory;
 import org.gradle.api.plugins.JavaLibraryPlugin;
 import org.gradle.api.plugins.JavaPlugin;
@@ -28,11 +34,15 @@ import org.gradle.api.plugins.JavaPluginExtension;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.TaskProvider;
+import org.gradle.jvm.tasks.Jar;
 import org.gradle.jvm.toolchain.JavaLanguageVersion;
+import org.gradle.jvm.toolchain.JavaToolchainService;
+import org.gradle.language.jvm.tasks.ProcessResources;
 
 import sh.pustka.tongs.minecraft.MinecraftProvider;
 import sh.pustka.tongs.minecraft.VersionMeta;
 import sh.pustka.tongs.task.DownloadAssetsTask;
+import sh.pustka.tongs.task.ProcessModMetadataTask;
 import sh.pustka.tongs.task.RunClientTask;
 import sh.pustka.tongs.task.RunServerTask;
 
@@ -55,6 +65,7 @@ public final class TongsPlugin implements Plugin<Project> {
         tongs.getRunDirectory().convention(project.getLayout().getProjectDirectory().dir("run"));
         tongs.getServerRunDirectory().convention(tongs.getRunDirectory().dir("server"));
         tongs.getUsername().convention("Dev");
+        tongs.getGenerateEntrypoints().convention(true);
 
         StartParameter start = project.getGradle().getStartParameter();
         Path cache = project.getGradle().getGradleUserHomeDir().toPath().resolve("caches").resolve("tongs");
@@ -108,18 +119,17 @@ public final class TongsPlugin implements Plugin<Project> {
             c.extendsFrom(server.get(), quench.get(),
                     configurations.getByName(JavaPlugin.IMPLEMENTATION_CONFIGURATION_NAME),
                     configurations.getByName(JavaPlugin.RUNTIME_ONLY_CONFIGURATION_NAME));
-            c.attributes(attributes -> {
-                attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.class, Usage.JAVA_RUNTIME));
-                attributes.attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.class, Category.LIBRARY));
-                attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.class, LibraryElements.JAR));
-                attributes.attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.class, Bundling.EXTERNAL));
-                attributes.attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
-                        objects.named(TargetJvmEnvironment.class, TargetJvmEnvironment.STANDARD_JVM));
-            });
+            c.attributes(attributes -> javaRuntime(attributes, objects));
+        });
+        NamedDomainObjectProvider<ResolvableConfiguration> quenchClasspath = configurations.resolvable("quenchClasspath", c -> {
+            c.setDescription("Quench and the libraries it runs with, for checking quench.mod.json at build time.");
+            c.extendsFrom(quench.get());
+            c.attributes(attributes -> javaRuntime(attributes, objects));
         });
 
         JavaPluginExtension java = project.getExtensions().getByType(JavaPluginExtension.class);
         java.getToolchain().getLanguageVersion().convention(meta.map(m -> JavaLanguageVersion.of(m.javaMajorVersion())));
+        JavaToolchainService toolchains = project.getExtensions().getByType(JavaToolchainService.class);
 
         TaskProvider<DownloadAssetsTask> downloadAssets = project.getTasks().register("downloadAssets", DownloadAssetsTask.class, task -> {
             task.setGroup(GROUP);
@@ -129,8 +139,40 @@ public final class TongsPlugin implements Plugin<Project> {
         });
 
         SourceSet main = java.getSourceSets().getByName(SourceSet.MAIN_SOURCE_SET_NAME);
-        // With Quench, the project's own output is the mod being developed
-        Provider<Object> devMod = project.provider(() -> quench.get().getDependencies().isEmpty() ? List.of() : main.getOutput());
+        Provider<Directory> modMetadataDir = project.getLayout().getBuildDirectory().dir("tongs/mod");
+        TaskProvider<ProcessResources> processResources = project.getTasks().named(main.getProcessResourcesTaskName(), ProcessResources.class);
+        FileCollection processedResources = project.files(processResources);
+        TaskProvider<ProcessModMetadataTask> processModMetadata = project.getTasks().register("processModMetadata", ProcessModMetadataTask.class, task -> {
+            task.setGroup(GROUP);
+            task.setDescription("Checks quench.mod.json and the Mixin configs, and writes the quench.mod.json that goes in the mod, with every entrypoint listed.");
+            task.getModJson().from(processedResources.getAsFileTree().matching(files -> files.include(ProcessModMetadataTask.FILE)));
+            // Mixin configs can be named anything, but never live among the assets and data
+            task.getConfigFiles().from(processedResources.getAsFileTree().matching(files -> {
+                files.include("**/*.json");
+                files.exclude(ProcessModMetadataTask.FILE, "assets/**", "data/**");
+            }));
+            task.getResourcesDirectory().fileProvider(processResources.map(ProcessResources::getDestinationDir));
+            task.getClassesDirs().from(main.getOutput().getClassesDirs());
+            task.getCompileClasspath().from(main.getCompileClasspath());
+            task.getQuenchClasspath().from(quenchClasspath, jarOf(com.google.gson.Gson.class));
+            task.getGenerateEntrypoints().set(tongs.getGenerateEntrypoints());
+            task.getSourceName().set(project.getName());
+            task.getJavaLauncher().convention(toolchains.launcherFor(java.getToolchain()));
+            task.getOutputDirectory().set(modMetadataDir);
+        });
+        // The checked quench.mod.json takes the place of the one in the resources, in the jar and in dev runs
+        main.getOutput().dir(Map.of("builtBy", processModMetadata), modMetadataDir);
+        project.getTasks().named(JavaPlugin.JAR_TASK_NAME, Jar.class, jar -> jar.exclude(element -> {
+            if (!element.getPath().equals(ProcessModMetadataTask.FILE)) {
+                return false;
+            }
+            File checked = modMetadataDir.get().file(ProcessModMetadataTask.FILE).getAsFile();
+            return checked.isFile() && !element.getFile().equals(checked);
+        }));
+
+        // With Quench, the project's own output is the mod being developed. The checked
+        // quench.mod.json comes first, since Quench reads the first one it finds
+        Provider<Object> devMod = project.provider(() -> quench.get().getDependencies().isEmpty() ? List.of() : List.of(modMetadataDir, main.getOutput()));
         // Each run task has a launch-spec twin configured the same way, which writes the command
         // instead of running it, so benchmarks and IDE run configs launch exactly what Tongs does
         Action<RunClientTask> configureClient = task -> {
@@ -180,6 +222,24 @@ public final class TongsPlugin implements Plugin<Project> {
             task.setDescription("Writes the command runServer would run to build/tongs/launch/server.json.");
             task.getLaunchSpecFile().set(project.getLayout().getBuildDirectory().file("tongs/launch/server.json"));
         });
+    }
+
+    private static void javaRuntime(AttributeContainer attributes, ObjectFactory objects) {
+        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.class, Usage.JAVA_RUNTIME));
+        attributes.attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.class, Category.LIBRARY));
+        attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.class, LibraryElements.JAR));
+        attributes.attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.class, Bundling.EXTERNAL));
+        attributes.attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                objects.named(TargetJvmEnvironment.class, TargetJvmEnvironment.STANDARD_JVM));
+    }
+
+    /** The jar or folder a class of Tongs' own classpath was loaded from. */
+    private static File jarOf(Class<?> type) {
+        try {
+            return new File(type.getProtectionDomain().getCodeSource().getLocation().toURI());
+        } catch (URISyntaxException e) {
+            throw new IllegalStateException("Can't locate " + type.getName(), e);
+        }
     }
 
     private static List<Dependency> dependencies(DependencyFactory factory, List<String> notations) {

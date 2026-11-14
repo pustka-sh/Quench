@@ -38,7 +38,6 @@ public abstract class GameRunTask extends JavaExec {
     public abstract ConfigurableFileCollection getDevModPaths();
 
     /** "client" or "server", recorded in the launch spec. */
-    @Internal
     protected abstract String side();
 
     /** Final changes to the command line before it runs or is written out. */

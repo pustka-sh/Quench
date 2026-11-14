@@ -9,25 +9,51 @@ repositories {
     mavenCentral()
 }
 
+// Code that runs in a worker process on the mod's own Java (25 for Minecraft 26.x) rather than in
+// the Gradle daemon, so it can use the Class-File API and load Quench's own classes. The plugin
+// only ever reaches it by name, from inside that worker.
+val worker: SourceSet = sourceSets.create("worker")
+
 dependencies {
     implementation("com.google.code.gson:gson:2.13.2")
+    "workerImplementation"("com.google.code.gson:gson:2.13.2")
 
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-tasks.test {
-    useJUnitPlatform()
+sourceSets.test {
+    compileClasspath += worker.output
+    runtimeClasspath += worker.output
 }
 
+val java25 = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }
+
 tasks.withType<JavaCompile>().configureEach {
-    // The plugin runs inside the Gradle daemon, and Gradle 9 supports daemons on Java 17+
-    options.release = 17
     options.encoding = "UTF-8"
 }
 
+tasks.compileJava {
+    // The plugin runs inside the Gradle daemon, and Gradle 9 supports daemons on Java 17+
+    options.release = 17
+}
+
+for (name in listOf("compileWorkerJava", "compileTestJava")) {
+    tasks.named<JavaCompile>(name) {
+        javaCompiler = java25
+        options.release = 25
+    }
+}
+
+tasks.test {
+    useJUnitPlatform()
+    // The worker code's tests need the Java it runs on
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+}
+
 tasks.jar {
+    from(worker.output)
     // Passed to the game as the launcher version
     manifest.attributes("Implementation-Version" to project.version)
 }

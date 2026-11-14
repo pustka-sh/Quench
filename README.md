@@ -208,6 +208,7 @@ tongs {
     // runDirectory = layout.projectDirectory.dir("run")
     // serverRunDirectory = layout.projectDirectory.dir("run/server")
     // username = "Dev"
+    // generateEntrypoints = true // see Build-time checks
 }
 
 dependencies {
@@ -224,6 +225,7 @@ Tongs applies `java-library`, picks the Java toolchain from Mojang's version fil
 | `runServer` | Starts the dedicated server from its unpacked jar, with `nogui` |
 | `downloadAssets` | Downloads textures, sounds and language files (`runClient` depends on it) |
 | `clientLaunchSpec`, `serverLaunchSpec` | Write the exact command `runClient` or `runServer` would run to `build/tongs/launch/`, without starting the game |
+| `processModMetadata` | Checks `quench.mod.json` and the Mixin configs, and writes the `quench.mod.json` that goes in the mod, with every entrypoint listed ([Build-time checks](#build-time-checks)). `classes`, and so `jar` and the run tasks, depend on it |
 
 ## Writing a mod
 
@@ -253,6 +255,7 @@ A mod is a jar with a `quench.mod.json` at its root. [`example-mod`](example-mod
   - `main` entrypoints run during Minecraft's bootstrap, once vanilla's own content is registered and before the built-in registries freeze, so they can register blocks and items.
   - The side's own entrypoints run once the bootstrap has finished, before the window opens or the server starts.
   - If one throws, the crash names the mod and the class.
+  - Listing them is optional with Tongs: it adds every class that implements one of these interfaces as it builds the mod; see [Build-time checks](#build-time-checks).
 - **`depends` and `breaks`:** map mod ids to versions. Besides mod ids, `minecraft`, `quench` and `java` are built in.
   - Ranges can be exact (`1.4.2`), wildcards (`26.3.x`, `1.x`, `*`), comparisons (`>=0.1.0`), `^1.2.0` (same major version) or `~1.2.0` (same minor version).
   - Constraints separated by spaces must all hold, and `||` separates alternatives.
@@ -324,6 +327,32 @@ The config is a standard Mixin config. Classes under `client` or `server` apply 
 - **Mod ids in stack traces:** as Fabric Loader does, Quench tags each config with its mod's id. Methods a mod injects are then named for it, such as `handler$zza000$examplemod$onInit`, and a crash report can tell whose they are.
 
 The spec's [Mod API design](Minecraft%20Loader%20Spec.md#mod-api-design) explains why mods that use Mixins count as tied to one Minecraft version.
+
+### Build-time checks
+
+Tongs' `processModMetadata` task checks a mod as it builds, so mistakes show up in the build rather than when the game starts. It fails the build listing every problem at once:
+
+```
+> Quench can't load this mod because of 3 problems:
+    - quench.mod.json: the client entrypoint com.example.ExampleClnt isn't a class in this mod or on its classpath
+    - com.example.mixin.TitleScreenMixin.examplemod$onInit: @Inject's method "initt" isn't a method of net.minecraft.client.gui.screens.TitleScreen; did you mean "init"?
+    - com.example.mixin.Helper is in the Mixin package com.example.mixin of examplemod.mixins.json, and Mixin won't let anything load a class there unless it's one of the config's Mixins; move it to another package
+```
+
+- **`quench.mod.json`:** read by the Quench version the mod is built against, with the same code the game uses, so the build applies exactly the game's rules. It's the processed file, after any `processResources` expansion.
+- **Entrypoints:**
+  - **Checked:** each listed class must exist, implement its kind's interface, and be a public class with a public constructor that takes no arguments, since that's how Quench creates it. Nested classes are written with `$`, as Quench loads them by name.
+  - **Found:** every other class of the mod that implements one of the three interfaces is added to its kind's list, after the listed ones. A class Quench couldn't create, or one for a side the mod's `environment` excludes, is left out with a warning. `tongs { generateEntrypoints = false }` turns this off.
+- **Mixin configs:** each config `quench.mod.json` lists must be in the mod's resources and read as Mixin reads it.
+  - **Settings:** `package` is required, and `compatibilityLevel` must be a Java version such as `JAVA_25`. A key Mixin doesn't know, which it would silently ignore, is a warning.
+  - **Mixin classes:** each one listed must be a class of the mod with `@Mixin`, and its targets must exist in Minecraft or on the mod's classpath, unless it's `@Pseudo`.
+  - **Injectors:** the `method` of each `@Inject`, `@Redirect`, `@ModifyArg`, `@ModifyArgs`, `@ModifyVariable` and `@ModifyConstant`, and MixinExtras' injectors, must name a method a target declares, by name or name and descriptor. Wildcards and regular expressions aren't checked. With `require = 0`, a miss is only a warning.
+  - **The Mixin package:** Mixin refuses to load any other class whose name starts with a config's package, so such a class is an error. A Mixin's own nested classes are fine.
+  - **Unlisted Mixins:** a class with `@Mixin` that no config lists is a warning, since it's never applied.
+
+The checked `quench.mod.json` is written to `build/tongs/mod/` and takes the place of the one in the resources, in the jar and in `runClient` and `runServer`. Quench reads only that file to find a mod's entrypoints, never the mod's classes. That's the entrypoint half of the spec's build-time index; the listener half comes with events.
+
+The checks run in a worker process on the mod's own Java, 25 for Minecraft 26.x, which Quench's classes and the JDK's Class-File API need. Gradle keeps that process for later builds.
 
 ## World safety: Anneal
 

@@ -17,4 +17,11 @@ public abstract class TongsExtension {
 
     /** Offline player name for {@code runClient}. Defaults to "Dev". */
     public abstract Property<String> getUsername();
+
+    /**
+     * Whether the built {@code quench.mod.json} lists, as entrypoints, the mod's classes that
+     * implement {@code ModInitializer}, {@code ClientModInitializer} or
+     * {@code DedicatedServerModInitializer} but aren't listed by hand. Defaults to true.
+     */
+    public abstract Property<Boolean> getGenerateEntrypoints();
 }
