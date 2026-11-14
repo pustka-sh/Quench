@@ -34,14 +34,23 @@ import org.objectweb.asm.commons.Remapper;
  * transparent edge; and an English language file. Each mod also has three Mixins: one into
  * every block's constructor, and on the client one into the title screen and one into each tick.
  *
+ * <p>For Fabric Loader the mods are the same bytes but for two things: a {@code fabric.mod.json}
+ * instead of a {@code quench.mod.json}, and the template's entrypoint implements Fabric's
+ * {@code ModInitializer}, which has the same {@code onInitialize()}. Jars given after the loader,
+ * such as Fabric API, are copied in beside them.
+ *
  * <p>The same arguments write the same bytes, so a mod that's already there is left alone and the
- * loader's caches stay warm. Jars from an earlier, bigger set are removed.
+ * loader's caches stay warm. The folder ends up holding just this set: jars from an earlier,
+ * bigger set or older extra jars are removed.
  *
  * <p>Usage: ModGenerator &lt;template classes&gt; &lt;mods folder&gt; &lt;mods&gt; &lt;blocks&gt; &lt;items&gt; &lt;feature classes&gt;
+ * [quench|fabric] [extra jars...]
  */
 public final class ModGenerator {
     private static final String TEMPLATE = "sh/pustka/quench/bench/mods/template/";
     private static final String PREFIX = "benchmod";
+    private static final String QUENCH_INITIALIZER = "sh/pustka/quench/api/ModInitializer";
+    private static final String FABRIC_INITIALIZER = "net/fabricmc/api/ModInitializer";
     /** Every zip entry gets this time, so the jars come out the same each time. */
     private static final long ENTRY_TIME = 1_767_225_600_000L;
 
@@ -55,6 +64,11 @@ public final class ModGenerator {
         int blocks = Integer.parseInt(args[3]);
         int items = Integer.parseInt(args[4]);
         int features = Integer.parseInt(args[5]);
+        String loader = args.length > 6 ? args[6] : "quench";
+        if (!loader.equals("quench") && !loader.equals("fabric")) {
+            throw new IllegalArgumentException("The loader is quench or fabric, not " + loader);
+        }
+        boolean fabric = loader.equals("fabric");
         Map<String, byte[]> classes = templateClasses(template.resolve(TEMPLATE));
         Files.createDirectories(out);
         Set<String> wanted = new HashSet<>();
@@ -62,17 +76,21 @@ public final class ModGenerator {
         long bytes = 0;
         for (int index = 0; index < count; index++) {
             String id = PREFIX + String.format(Locale.ROOT, "%03d", index);
-            byte[] jar = jar(id, index, classes, blocks, items, features);
+            byte[] jar = jar(id, index, classes, blocks, items, features, fabric);
             Path file = out.resolve(id + ".jar");
             wanted.add(file.getFileName().toString());
             bytes += jar.length;
-            if (!Files.isRegularFile(file) || !Arrays.equals(Files.readAllBytes(file), jar)) {
-                Files.write(file, jar);
+            if (write(file, jar)) {
                 written++;
             }
         }
+        for (int i = 7; i < args.length; i++) {
+            Path extra = Path.of(args[i]);
+            wanted.add(extra.getFileName().toString());
+            write(out.resolve(extra.getFileName().toString()), Files.readAllBytes(extra));
+        }
         int removed = 0;
-        try (DirectoryStream<Path> files = Files.newDirectoryStream(out, PREFIX + "*.jar")) {
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(out, "*.jar")) {
             for (Path file : files) {
                 if (!wanted.contains(file.getFileName().toString())) {
                     Files.delete(file);
@@ -80,8 +98,18 @@ public final class ModGenerator {
                 }
             }
         }
-        System.out.printf(Locale.ROOT, "%d mods in %s (%.1f MB): %d written, %d unchanged, %d removed; each with %d blocks, %d items and %d feature classes%n",
-                count, out, bytes / 1048576.0, written, count - written, removed, blocks, items, features);
+        System.out.printf(Locale.ROOT, "%d %s mods in %s (%.1f MB): %d written, %d unchanged, %d removed; each with %d blocks, %d items and %d feature classes%s%n",
+                count, loader, out, bytes / 1048576.0, written, count - written, removed, blocks, items, features,
+                args.length > 7 ? "; beside them " + String.join(", ", Arrays.stream(args, 7, args.length).map(a -> Path.of(a).getFileName().toString()).toList()) : "");
+    }
+
+    /** Writes the file unless it already holds these bytes, and says whether it wrote. */
+    private static boolean write(Path file, byte[] data) throws IOException {
+        if (Files.isRegularFile(file) && Arrays.equals(Files.readAllBytes(file), data)) {
+            return false;
+        }
+        Files.write(file, data);
+        return true;
     }
 
     /** The template's class files, by path inside its package. */
@@ -98,21 +126,25 @@ public final class ModGenerator {
         return classes;
     }
 
-    private static byte[] jar(String id, int index, Map<String, byte[]> classes, int blocks, int items, int features) throws IOException {
+    private static byte[] jar(String id, int index, Map<String, byte[]> classes, int blocks, int items, int features, boolean fabric) throws IOException {
         String pkg = "sh/pustka/quench/bench/mods/" + id + "/";
         ByteArrayOutputStream bytes = new ByteArrayOutputStream(64 * 1024);
         try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-            entry(zip, "quench.mod.json", metadata(id, index));
+            if (fabric) {
+                entry(zip, "fabric.mod.json", fabricMetadata(id, index));
+            } else {
+                entry(zip, "quench.mod.json", metadata(id, index));
+            }
             entry(zip, id + ".mixins.json", mixins(id));
             for (Map.Entry<String, byte[]> template : classes.entrySet()) {
                 String name = template.getKey();
                 if (name.equals("Feature.class")) {
                     for (int feature = 0; feature < features; feature++) {
                         String copy = "Feature" + String.format(Locale.ROOT, "%02d", feature);
-                        entry(zip, pkg + copy + ".class", remap(template.getValue(), pkg, copy));
+                        entry(zip, pkg + copy + ".class", remap(template.getValue(), pkg, copy, fabric));
                     }
                 } else {
-                    entry(zip, pkg + name, remap(template.getValue(), pkg, null));
+                    entry(zip, pkg + name, remap(template.getValue(), pkg, null, fabric));
                 }
             }
             entry(zip, pkg + "counts.properties", "blocks=" + blocks + "\nitems=" + items + "\nfeatures=" + features + "\n");
@@ -143,11 +175,17 @@ public final class ModGenerator {
         return bytes.toByteArray();
     }
 
-    /** A template class under the mod's package; the feature class, under a numbered name too. */
-    private static byte[] remap(byte[] template, String pkg, String featureName) {
+    /**
+     * A template class under the mod's package; the feature class, under a numbered name too. For
+     * Fabric, the entrypoint implements Fabric's {@code ModInitializer} instead of Quench's.
+     */
+    private static byte[] remap(byte[] template, String pkg, String featureName, boolean fabric) {
         Remapper remapper = new Remapper(Opcodes.ASM9) {
             @Override
             public String map(String internalName) {
+                if (fabric && internalName.equals(QUENCH_INITIALIZER)) {
+                    return FABRIC_INITIALIZER;
+                }
                 if (!internalName.startsWith(TEMPLATE)) {
                     return internalName;
                 }
@@ -174,6 +212,28 @@ public final class ModGenerator {
                   "mixins": ["%s.mixins.json"],
                   "depends": {
                     "quench": "*",
+                    "minecraft": "26.3.x"
+                  }
+                }
+                """.formatted(id, index, index, id, id);
+    }
+
+    /** The same mod for Fabric Loader. It needs Fabric API, which loads its assets as a resource pack. */
+    private static String fabricMetadata(String id, int index) {
+        return """
+                {
+                  "schemaVersion": 1,
+                  "id": "%s",
+                  "version": "1.0.%d",
+                  "name": "Bench Mod %d",
+                  "environment": "*",
+                  "entrypoints": {
+                    "main": ["sh.pustka.quench.bench.mods.%s.TemplateMod"]
+                  },
+                  "mixins": ["%s.mixins.json"],
+                  "depends": {
+                    "fabricloader": "*",
+                    "fabric-api": "*",
                     "minecraft": "26.3.x"
                   }
                 }

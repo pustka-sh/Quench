@@ -14,5 +14,5 @@ include("loader")
 include("example-mod")
 // The startup benchmark: the harness itself, and one launch profile per loader it compares
 include("bench", "bench:vanilla", "bench:quench", "bench:fabric")
-// A set of generated mods for timing startup with many mods, and the profile that loads them
-include("bench:mods", "bench:quench-mods")
+// A set of generated mods for timing startup with many mods, and the profiles that load them
+include("bench:mods", "bench:quench-mods", "bench:fabric-mods")
