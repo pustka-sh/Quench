@@ -17,21 +17,8 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # Quench and Tongs aren't on a public Maven repository yet, so they're built from Quench's
-      # own repository first. It's private: QUENCH_TOKEN, in this repository's Actions secrets,
-      # is a token that can read pustka-sh/Quench. Once they're published, drop these two steps.
-      - uses: actions/checkout@v4
-        with:
-          repository: pustka-sh/Quench
-          token: ${{ secrets.QUENCH_TOKEN }}
-          path: .quench-source
-
-      # Through bash: Quench's repository doesn't store its gradlew as executable
-      - name: Publish Quench and Tongs to Maven Local
-        working-directory: .quench-source
-        run: bash ./gradlew :loader:publishToMavenLocal :tongs:publishToMavenLocal
-
-      # Downloads Minecraft from Mojang, compiles the mod, and checks quench.mod.json and the Mixin config
+      # Gets Quench and Tongs from maven.pustka.sh and Minecraft from Mojang, compiles the mod, and
+      # checks quench.mod.json and the Mixin config
       - name: Build the mod
         run: ./gradlew build
 

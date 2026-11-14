@@ -7,14 +7,9 @@ The mod has a main entrypoint, a client entrypoint and one Mixin, which logs a l
 ## Requirements
 
 - A JDK 17 or newer to run Gradle. Minecraft needs Java 25; Gradle uses an installed JDK 25, or downloads one.
-- Internet access on the first build, to download Minecraft.
-- Until Quench and Tongs are on a public Maven repository, a checkout of Quench to publish them from, once:
+- Internet access on the first build, to download Minecraft, and Quench and Tongs from [Pustka's Maven repository](https://maven.pustka.sh).
 
-```bash
-./gradlew :loader:publishToMavenLocal :tongs:publishToMavenLocal
-```
-
-Run that in Quench's folder, not this one. It puts both into `~/.m2/repository`, where this build looks for them. Run it again after updating Quench.
+To try changes to Quench or Tongs that aren't published yet, run `./gradlew :loader:publishToMavenLocal :tongs:publishToMavenLocal` in a checkout of Quench. Then add `mavenLocal()` above the Pustka repositories in `settings.gradle.kts` and `build.gradle.kts`.
 
 ## Building and running
 
@@ -65,6 +60,6 @@ Entrypoints don't have to be listed: Tongs adds every class that implements `Mod
 
 ## Continuous integration
 
-`.github/workflows/build.yml` builds the mod on every push and pull request, and keeps the jar as an artifact. While Quench's repository is private, it needs a `QUENCH_TOKEN` secret that can read it; once Quench and Tongs are published, its two Quench steps can go.
+`.github/workflows/build.yml` builds the mod on every push and pull request, and keeps the jar as an artifact. It gets Quench and Tongs from Pustka's Maven repository, as a build on your machine does, so it needs no secrets.
 
 Minecraft is downloaded from Mojang on each machine that builds; it's never part of this repository or the mod's jar.

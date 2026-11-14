@@ -82,3 +82,6 @@ gradlePlugin {
         }
     }
 }
+
+// Publishing to maven.pustka.sh, shared with the loader; see the script for the credentials it takes
+apply(from = rootDir.resolve("../gradle/pustka-repository.gradle.kts"))

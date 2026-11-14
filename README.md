@@ -44,13 +44,15 @@ The server runs from `example-mod/run/server/`. On its first run it writes `eula
 
 [`template/`](template) is a complete mod, built on its own rather than as part of this repo's build. Copy the folder to start one; its [README](template/README.md) covers building, running, IDEs, hot reload and renaming it.
 
-It gets Quench and Tongs from a Maven repository. Until they're published, publish them to Maven Local from this repo:
+It gets Quench and Tongs from [maven.pustka.sh](https://maven.pustka.sh), Pustka's Maven repository: `sh.pustka.quench:quench` and the `sh.pustka.tongs` plugin, both `0.1.0-SNAPSHOT` for now, from its `snapshots` repository. So does the template's CI workflow, so it needs no secrets. A copy of the template outside this repo built, ran its mod through Quench, and hot-reloaded a change to it into the running client.
+
+Publishing to maven.pustka.sh takes a Reposilite token with write access. Give it as the Gradle properties `pustkaUsername` and `pustkaPassword`, or as a `<server>` with the id `pustka` in Maven's `~/.m2/settings.xml`:
 
 ```bash
-./gradlew :loader:publishToMavenLocal :tongs:publishToMavenLocal
+./gradlew :loader:publishQuenchPublicationToPustkaRepository :tongs:publishAllPublicationsToPustkaRepository
 ```
 
-That writes `sh.pustka.quench:quench` and the `sh.pustka.tongs` plugin, both `0.1.0-SNAPSHOT`, into `~/.m2/repository`. The template's CI workflow does the same from a checkout of this repo before building the mod. A copy of the template outside this repo built, ran its mod through Quench, and hot-reloaded a change to it into the running client.
+`-SNAPSHOT` versions go to `snapshots`, and others to `releases`. To try changes in the template without publishing them, run `./gradlew :loader:publishToMavenLocal :tongs:publishToMavenLocal`. Then add `mavenLocal()` above the Pustka repositories in the template's `settings.gradle.kts` and `build.gradle.kts`.
 
 ## Tests
 

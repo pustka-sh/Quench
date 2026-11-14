@@ -1,8 +1,9 @@
 pluginManagement {
     repositories {
-        // Tongs, Quench's Gradle plugin. Until it's on a public repository, publish it from Quench's
-        // repo with ./gradlew :loader:publishToMavenLocal :tongs:publishToMavenLocal; see README.md
-        mavenLocal()
+        // Tongs, Quench's Gradle plugin, from Pustka's Maven repository. To try unpublished changes to
+        // Quench or Tongs, publish them to Maven Local and add mavenLocal() first; see README.md
+        maven("https://maven.pustka.sh/releases")
+        maven("https://maven.pustka.sh/snapshots")
         gradlePluginPortal()
     }
 }

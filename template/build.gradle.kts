@@ -7,8 +7,9 @@ group = "com.example"
 version = "1.0.0"
 
 repositories {
-    // Quench itself, published along with Tongs; see settings.gradle.kts
-    mavenLocal()
+    // Quench itself, from the same repository as Tongs; see settings.gradle.kts
+    maven("https://maven.pustka.sh/releases")
+    maven("https://maven.pustka.sh/snapshots")
 }
 
 tongs {

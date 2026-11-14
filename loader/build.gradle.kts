@@ -24,6 +24,9 @@ publishing {
     }
 }
 
+// Publishing to maven.pustka.sh; see the script for the credentials it takes
+apply(from = rootDir.resolve("gradle/pustka-repository.gradle.kts"))
+
 tongs {
     minecraftVersion = providers.gradleProperty("minecraftVersion")
 }
