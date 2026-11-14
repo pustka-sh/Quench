@@ -1,7 +1,15 @@
 package sh.pustka.quench.bench.probe;
 
 import java.io.IOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
 import java.lang.instrument.Instrumentation;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryUsage;
 import java.lang.reflect.Field;
@@ -36,6 +44,11 @@ public final class Probe {
      * {@code -Dquench.probe.world}; 0 for startup runs, which end at the title screen.
      */
     static final int WORLD_SECONDS = Integer.getInteger("quench.probe.world", 0);
+    /**
+     * Commands to run once in the world, separated by ';', from {@code -Dquench.probe.worldCommands}:
+     * the run that first generates the benchmark world uses them to fix its game rules.
+     */
+    private static final String WORLD_COMMANDS = System.getProperty("quench.probe.worldCommands", "");
     private static final AtomicBoolean MARKED = new AtomicBoolean();
     /** Milliseconds from process start to each startup phase, in the order they happened. */
     private static final Map<String, Long> PHASES = Collections.synchronizedMap(new LinkedHashMap<>());
@@ -49,7 +62,24 @@ public final class Probe {
     private static long cpuAtJoinNanos;
     private static final List<Long> FRAME_NANOS = new ArrayList<>();
     private static final List<Long> TICK_NANOS = Collections.synchronizedList(new ArrayList<>());
+    /**
+     * Each tick's start, from the moment the world loading screen closed, and its length, both in
+     * nanoseconds, and every 200th tick the server's entity count: with
+     * {@code -Dquench.probe.ticks=true} they're written to {@code <run>.json.ticks.csv}, for
+     * comparing tick times over the run.
+     */
+    private static final List<long[]> TICK_LOG = Collections.synchronizedList(new ArrayList<>());
+    private static final boolean TICKS_LOGGED = Boolean.getBoolean("quench.probe.ticks");
+    /**
+     * The server thread's CPU cycles, from Windows' {@code QueryThreadCycleTime}, logged per tick
+     * with the ticks: unlike the tick's length, they don't count time the thread waited for a core
+     * or ran at a lower clock. Null where there's no such counter.
+     */
+    private static final MethodHandle THREAD_CYCLES = threadCycleCounter();
+    /** Where {@code QueryThreadCycleTime} writes; only the server thread reads it, in its ticks. */
+    private static final MemorySegment CYCLES_OUT = THREAD_CYCLES == null ? null : Arena.global().allocate(ValueLayout.JAVA_LONG);
     private static long tickStartNanos;
+    private static long tickStartCycles;
     private static Field playerField;
     private static Method setYRot;
     private static Method setXRot;
@@ -162,6 +192,34 @@ public final class Probe {
         worldStartNanos = System.nanoTime();
         lastFrameNanos = worldStartNanos;
         inWorld = true;
+        if (!WORLD_COMMANDS.isBlank()) {
+            runCommands(screen);
+        }
+    }
+
+    /** Runs {@link #WORLD_COMMANDS} on the integrated server's thread, as its console would. */
+    private static void runCommands(Object gameObject) {
+        try {
+            Class<?> minecraftClass = Class.forName("net.minecraft.client.Minecraft", false, gameObject.getClass().getClassLoader());
+            Object minecraft = minecraftClass.getMethod("getInstance").invoke(null);
+            Object server = minecraftClass.getMethod("getSingleplayerServer").invoke(minecraft);
+            Runnable commands = () -> {
+                try {
+                    Object dispatcher = server.getClass().getMethod("getCommands").invoke(server);
+                    Object source = server.getClass().getMethod("createCommandSourceStack").invoke(server);
+                    Method perform = dispatcher.getClass().getMethod("performPrefixedCommand", source.getClass(), String.class);
+                    for (String command : WORLD_COMMANDS.split(";")) {
+                        perform.invoke(dispatcher, source, command.strip());
+                    }
+                    System.err.println("[probe] ran " + WORLD_COMMANDS);
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    System.err.println("[probe] couldn't run the world's commands: " + e);
+                }
+            };
+            server.getClass().getMethod("execute", Runnable.class).invoke(server, commands);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            System.err.println("[probe] couldn't reach the integrated server to run commands: " + e);
+        }
     }
 
     /**
@@ -186,13 +244,67 @@ public final class Probe {
     /** Called as the integrated server starts a tick. */
     public static void tickStart(Object server) {
         tickStartNanos = inWorld ? System.nanoTime() : 0;
+        tickStartCycles = TICKS_LOGGED && inWorld ? threadCycles() : -1;
     }
 
     /** Called as the integrated server finishes a tick: its time is that tick's milliseconds per tick. */
     public static void tickEnd(Object server) {
         long start = tickStartNanos;
         if (inWorld && start != 0) {
-            TICK_NANOS.add(System.nanoTime() - start);
+            long length = System.nanoTime() - start;
+            long cycles = TICKS_LOGGED && tickStartCycles >= 0 ? threadCycles() - tickStartCycles : -1;
+            TICK_NANOS.add(length);
+            // Every 200th tick also counts the server's entities, on its own thread, after the tick
+            long entities = TICKS_LOGGED && TICK_LOG.size() % 200 == 0 ? countEntities(server) : -1;
+            TICK_LOG.add(new long[] {start - worldStartNanos, length, entities, cycles});
+        }
+    }
+
+    /** {@code QueryThreadCycleTime} for the calling thread, taking where to write the count, or null off Windows or if it can't be found. */
+    private static MethodHandle threadCycleCounter() {
+        if (!TICKS_LOGGED || !System.getProperty("os.name", "").startsWith("Windows")) {
+            return null;
+        }
+        try {
+            Linker linker = Linker.nativeLinker();
+            SymbolLookup kernel32 = SymbolLookup.libraryLookup("kernel32", Arena.global());
+            MethodHandle currentThread = linker.downcallHandle(kernel32.find("GetCurrentThread").orElseThrow(), FunctionDescriptor.of(ValueLayout.ADDRESS));
+            MethodHandle query = linker.downcallHandle(kernel32.find("QueryThreadCycleTime").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            // A pseudo-handle that always means whichever thread uses it
+            MemorySegment self = (MemorySegment) currentThread.invokeExact();
+            return MethodHandles.insertArguments(query, 0, self);
+        } catch (Throwable t) {
+            System.err.println("[probe] no thread cycle counts: " + t);
+            return null;
+        }
+    }
+
+    /** The calling thread's CPU cycles so far, or -1. */
+    private static long threadCycles() {
+        if (THREAD_CYCLES == null) {
+            return -1;
+        }
+        try {
+            int succeeded = (int) THREAD_CYCLES.invokeExact(CYCLES_OUT);
+            return succeeded != 0 ? CYCLES_OUT.get(ValueLayout.JAVA_LONG, 0) : -1;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** The entities in all of the server's levels, or -1 if they can't be counted. */
+    private static long countEntities(Object server) {
+        try {
+            long count = 0;
+            for (Object level : (Iterable<?>) server.getClass().getMethod("getAllLevels").invoke(server)) {
+                for (Object ignored : (Iterable<?>) level.getClass().getMethod("getAllEntities").invoke(level)) {
+                    count++;
+                }
+            }
+            return count;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return -1;
         }
     }
 
@@ -312,6 +424,17 @@ public final class Probe {
             Files.writeString(output, json);
             if (Boolean.getBoolean("quench.probe.histogram")) {
                 Files.writeString(output.resolveSibling(output.getFileName() + ".histogram.txt"), histogram);
+            }
+            if (Boolean.getBoolean("quench.probe.ticks")) {
+                StringBuilder csv = new StringBuilder("startNanos,lengthNanos,entities,cycles\n");
+                synchronized (TICK_LOG) {
+                    for (long[] tick : TICK_LOG) {
+                        csv.append(tick[0]).append(',').append(tick[1])
+                                .append(',').append(tick[2] < 0 ? "" : Long.toString(tick[2]))
+                                .append(',').append(tick[3] < 0 ? "" : Long.toString(tick[3])).append('\n');
+                    }
+                }
+                Files.writeString(output.resolveSibling(output.getFileName() + ".ticks.csv"), csv);
             }
         } catch (IOException e) {
             e.printStackTrace();

@@ -124,27 +124,30 @@ So 200 mods start in about half the spec's 20-second budget, warm or cold. The v
 ```
 
 With `-Pbench.world=<seconds>`, client runs don't stop at the title screen. Each one starts straight into a singleplayer world with quick play, and plays it for that many seconds from the moment the world loading screen closes. Meanwhile the camera turns one full circle along the horizon, so every run renders the same views. Then the game ends the way a player quitting does, which saves the world. The report goes to `bench/build/reports/bench-world/report.md`.
-- **The same world for every profile:** the first time, the harness plays the vanilla server's world for 60 s. That world is only a level.dat with the benchmark seed, which the server benchmark creates, so those 60 s generate the terrain in view. The result is kept in `bench/build/bench-world`, and every profile starts each benchmark from a copy of it, at the same spot.
+- **The same world for every profile:** the first time, the harness plays the vanilla server's world for 60 s. That world is only a level.dat with the benchmark seed, which the server benchmark creates, so those 60 s generate the terrain in view. They also fix the time at noon and the weather clear, and turn off random mob spawning, so every profile's world holds the same 127–130 entities from start to end. The result is kept in `bench/build/bench-world`, and every profile starts each benchmark from a copy of it, at the same spot.
 - **A game folder of its own:** each profile plays in `run-world` next to its usual game folder, with the same mods. The settings these runs need never touch startup runs: a 1280×720 window, no frame cap or VSync, no pausing or slowing down when the window loses focus, view and simulation distance 12, and music off.
 - **What it measures:** the time from process start to being in the world, the world load itself, average FPS and the FPS of the slowest 1% of frames, the 99th-percentile frame time, the integrated server's milliseconds per tick, CPU time while playing, and the live heap after playing.
+- **Every tick:** `-Pbench.jvmArgs=-Dquench.probe.ticks=true` writes each run's ticks to `<run>.json.ticks.csv`: when each one started, how long it took, the server thread's CPU cycles in it (on Windows), and every 200 ticks the number of entities.
 - **Stuck runs:** a run that hasn't finished in time gets its threads dumped before it's killed. One that isn't in the world 40 s after quick play also logs what the client is waiting for.
 
-Measured on the same machine as above, 2026-11-09, 30 s in the world, medians. The profiles took turns, 5 runs each. 5 of the 20 runs, none of them vanilla's, ended with the pause menu open, most likely from an Esc press reaching the game's window, and are left out:
+Measured on the same machine as above, 2026-11-13, 30 s in the world, medians. The profiles took turns, 5 runs each:
 
-| | Vanilla | Quench | Fabric 0.20.1 | Quench, 200 mods |
-| --- | --- | --- | --- | --- |
-| Process start → in the world | 9.77 s | 6.92 s | 10.26 s | 9.50 s |
-| World load | 3.25 s | 2.43 s | 3.35 s | 2.49 s |
-| Average FPS | 843 | 836 | 810 | 812 |
-| FPS of the slowest 1% of frames | 163 | 157 | 148 | 154 |
-| Milliseconds per tick | 4.96 ms | 5.19 ms | 5.12 ms | 5.33 ms |
-| CPU time while playing | 73.1 s | 73.1 s | 73.6 s | 74.5 s |
-| Live heap after playing | 469.5 MB | 440.5 MB | 466.3 MB | 501.7 MB |
+| | Vanilla | Quench | Fabric 0.20.1 |
+| --- | --- | --- | --- |
+| Process start → in the world | 9.47 s | 6.67 s | 9.80 s |
+| World load | 3.20 s | 2.40 s | 3.19 s |
+| Average FPS | 870 | 870 | 866 |
+| FPS of the slowest 1% of frames | 215 | 237 | 214 |
+| 99th-percentile frame time | 2.33 ms | 2.05 ms | 2.41 ms |
+| Milliseconds per tick | 2.54 ms | 2.76 ms | 2.44 ms |
+| Milliseconds per tick, 95th percentile | 7.29 ms | 6.86 ms | 7.57 ms |
+| CPU time while playing | 67.9 s | 66.6 s | 69.0 s |
+| Live heap after playing | 465.8 MB | 369.4 MB | 462.5 MB |
 
-- **Joining a world:** Quench is in the world 2.9 s sooner than vanilla and 3.3 s sooner than Fabric. With 200 mods it's still sooner than vanilla with none. The world load itself takes a quarter less time, since the integrated server's classes come from the transform cache too.
-- **Playing:** FPS and CPU time match vanilla's within run-to-run noise, about ±5% here; in an earlier session, vanilla had the lowest FPS of the three. So Quench costs nothing per frame.
-- **Ticks:** Quench's average tick was 0.2–0.4 ms slower than vanilla's in both sessions, while its 95th percentile was faster. But each profile's world goes its own way once mobs spawn at random, so this doesn't yet answer the spec's tick-overhead question. That needs a world where nothing spawns at random.
-- **Memory:** after playing, Quench holds 29 MB less than vanilla and 26 MB less than Fabric, 6% less. The spec's target is 20% less than Fabric.
+- **Joining a world:** Quench is in the world 2.8 s sooner than vanilla and 3.1 s sooner than Fabric. The world load itself takes a quarter less time, since the integrated server's classes come from the transform cache too. In an earlier session, Quench with 200 mods was still in the world sooner than vanilla with none.
+- **Playing:** average FPS matches vanilla's, while Quench's slowest frames are its best of the three, and it uses the least CPU. So Quench costs nothing per frame.
+- **Memory:** after playing, Quench holds 20% less than Fabric and 21% less than vanilla, the spec's target; see [Memory](#memory) for what changed.
+- **Ticks:** the integrated server's ticks take Quench longer on average, 0.1–0.4 ms in every round, while its slowest 5% are faster than vanilla's. Quench runs none of its own code in a tick, so this isn't work it adds. It's the same code doing more work: counting the server thread's CPU cycles, a tick takes 11% more of them with the previous version of Quench and about 19% more with this one, over 3 runs, while Fabric's take 3% more than vanilla's, all at the same clock speed. Logs of the JIT compiler show the hot code that moves mobs compiled differently, with different calls inlined, where it decides by what was already compiled. The profiles that reach the world sooner pay more per tick, which fits; the cause isn't pinned down yet.
 
 The in-game benchmark found a bug on its first runs. Fast startup's loading screen fade could start below zero on the client's clock, which starts near zero, so the loading screen never closed. That happened in 6 of 41 launches straight into a world; fast startup now never starts the fade below zero.
 
@@ -351,6 +354,29 @@ On the client, a window opens as the game exits. It shows the verdict, with butt
 The example mod crashes on purpose to try this out: `-Dexamplemod.crash=init` in its main entrypoint, `title` in its title screen Mixin, or `server` in its dedicated server Mixin.
 
 Not done yet: restarting the game without the mod, since the launcher starts it, and counting recent event listeners, since Quench has no events yet.
+
+## Memory
+
+Vanilla keeps some things for the whole session that a game seldom or never uses. Quench builds or keeps them leaner, and the game behaves exactly as before:
+- **Data fixers:** they upgrade worlds, options and structures saved by older versions. Vanilla builds every schema and fix since 2013 on the main thread as the game starts, and keeps them, about 40 MB. Data saved by this version needs none of it: the fixer gives it back as it is. Quench builds them the first time something older needs upgrading, the way vanilla does, and logs why, for example "Built Minecraft's data fixers in 233 ms, to open a world from data version 4700". Until then, the file fixer, which moves an old world's files when their layout changed, is a stand-in, since a world saved by this version never needs it. Vanilla also checks that each of its entity and block entity types is in the data fixer's schema as it registers; they always are, and Quench skips the check while the fixers aren't built.
+- **Chunk palettes' locks:** every 16-block section of every loaded chunk keeps palettes, on the client and again on the integrated server, and each palette has a threading check with a Semaphore and a ReentrantLock of its own: 112 bytes, 137,000 times at a view distance of 12. Quench's check keeps one field instead. It still catches two threads changing a palette at once and fails both with vanilla's report, and taking and releasing a free palette is one compare-and-set each.
+- **Unifont:** the fallback font for any character the other fonts lack has 136,000 glyphs. Vanilla keeps each as two records and an array, 96 bytes for 32 bytes of pixels, 12 MB in all, though a game draws a few hundred of them. Quench packs every glyph's rows into one array, 5 MB, and makes a glyph only when a font looks it up. A glyph is packed only if each of its rows reads back exactly as vanilla's did.
+
+Measured on the same machine as the benchmarks, 2026-11-13, medians. The previous version of Quench and this one took turns with vanilla and Fabric, 5 warm runs each to the title screen and 4 runs of 30 s in the [benchmark world](#in-game-benchmark):
+
+| | Previous version | This version | Vanilla | Fabric 0.20.1 |
+| --- | --- | --- | --- | --- |
+| Client to the title screen | 4.90 s | 4.64 s | 8.41 s | 8.88 s |
+| Live heap at the title screen | 203.9 MB | 153.4 MB | 235.1 MB | 231.8 MB |
+| Live heap after playing | 435.2 MB | 370.7 MB | 465.5 MB | 460.8 MB |
+
+In the world that's 64.5 MB less: about 39 MB from the data fixers (their own objects and the maps and arrays holding them), 14 MB from the palettes' checks, and 7 MB from unifont, after its packed arrays. The client also reaches the title screen 0.26 s sooner, the time vanilla spends building the data fixers on the main thread. After playing, Quench holds 19.6% less than Fabric in this session, and 20.1% less in the in-game benchmark's session (369.4 MB to 462.5 MB): about the spec's target of 20%.
+
+| System property | What it does |
+| --- | --- |
+| `-Dquench.lazyDataFixers=false` | Builds the data fixers as the game starts, as vanilla does |
+| `-Dquench.lightLocks=false` | Gives every chunk palette vanilla's two lock objects |
+| `-Dquench.compactGlyphs=false` | Keeps unifont's glyphs as vanilla does |
 
 ## How Quench boots the game
 

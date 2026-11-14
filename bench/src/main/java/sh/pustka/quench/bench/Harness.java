@@ -43,6 +43,18 @@ public final class Harness {
     /** How long the run that first generates the world plays, so the terrain in view is all there. */
     private static final int WORLD_GENERATION_SECONDS = 60;
     /**
+     * Commands the generating run makes once in the world. Nothing changes the workload at random
+     * any more: no time of day passing, no weather, no mobs spawning. Every profile's copy of the
+     * world then keeps the same mobs and the same light, so ticks can be compared.
+     */
+    private static final List<String> WORLD_SETUP = List.of(
+            "gamerule advance_time false", "time set noon",
+            "gamerule advance_weather false", "weather clear",
+            "gamerule spawn_mobs false", "gamerule spawn_monsters false", "gamerule spawn_patrols false",
+            "gamerule spawn_phantoms false", "gamerule spawn_wandering_traders false");
+    /** Written beside the kept world; a world kept by an older setup is generated again. */
+    private static final String WORLD_SETUP_VERSION = "2: fixed time and weather, no random spawning";
+    /**
      * Settings for in-game runs: frames as fast as the machine renders them, no pausing or slowing
      * down when the window loses focus, nothing that varies from run to run like music and tutorial
      * hints, and vanilla's default view and simulation distances spelled out.
@@ -211,9 +223,12 @@ public final class Harness {
      * plays the same terrain from the same spot.
      */
     private void ensureBaseWorld(Path template, Path base) throws IOException, InterruptedException {
-        if (Files.exists(base.resolve("level.dat"))) {
+        Path setup = base.resolveSibling(base.getFileName() + ".setup.txt");
+        if (Files.exists(base.resolve("level.dat")) && Files.exists(setup) && Files.readString(setup).strip().equals(WORLD_SETUP_VERSION)) {
             return;
         }
+        // The harness's own copy, made by an older setup: generated again below
+        deleteTree(base);
         if (!Files.exists(template.resolve("level.dat"))) {
             throw new IllegalStateException("No world at " + template + " to generate the benchmark world from. Run the vanilla server "
                     + "benchmark once, which creates it (Gradle: -Pbench.profiles=vanilla -Pbench.sides=server), or pass another with --world-template");
@@ -224,11 +239,13 @@ public final class Harness {
         copyWorld(template, world);
         System.out.printf("Generating the benchmark world with %s, from %s%n", first, template);
         // Long enough to generate everything in view, so measured runs never wait on world generation
-        Run run = run(first, 0, first + "-worldgen", Math.max(worldSeconds, WORLD_GENERATION_SECONDS));
+        Run run = run(first, 0, first + "-worldgen", Math.max(worldSeconds, WORLD_GENERATION_SECONDS),
+                List.of("-Dquench.probe.worldCommands=" + String.join(";", WORLD_SETUP)));
         if (!run.succeeded()) {
             throw new IllegalStateException("Couldn't generate the benchmark world: " + run.failure());
         }
         copyWorld(world, base);
+        Files.writeString(setup, WORLD_SETUP_VERSION + "\n");
     }
 
     private Path savesOf(String profile) {
@@ -374,11 +391,14 @@ public final class Harness {
 
     /** Launches one run and waits for the probe's result. A negative index is a warm-up run. */
     private Run run(String profile, int index) throws IOException, InterruptedException {
-        return run(profile, index, profile + "-" + (index < 0 ? "warmup" + -index : String.valueOf(index)), worldSeconds);
+        return run(profile, index, profile + "-" + (index < 0 ? "warmup" + -index : String.valueOf(index)), worldSeconds, List.of());
     }
 
-    /** @param seconds how long an in-game run plays */
-    private Run run(String profile, int index, String label, int seconds) throws IOException, InterruptedException {
+    /**
+     * @param seconds  how long an in-game run plays
+     * @param jvmArgs  more JVM flags for this run alone
+     */
+    private Run run(String profile, int index, String label, int seconds, List<String> jvmArgs) throws IOException, InterruptedException {
         LaunchSpec spec = profiles.get(profile);
         Path result = runsDirectory.resolve(label + ".json");
         Path log = runsDirectory.resolve(label + ".log");
@@ -401,6 +421,7 @@ public final class Harness {
         if (worldSeconds > 0) {
             command.add("-Dquench.probe.world=" + seconds);
         }
+        command.addAll(jvmArgs);
         command.add("-javaagent:" + probe.toAbsolutePath() + "=" + result.toAbsolutePath());
         command.add("-cp");
         command.add(String.join(File.pathSeparator, spec.classpath()));

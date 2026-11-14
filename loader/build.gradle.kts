@@ -17,7 +17,13 @@ repositories {
 }
 
 // Tiny stand-ins for the vanilla classes Quench patches, so tests run without Mojang's jar
-val fakeGame: SourceSet = sourceSets.create("fakeGame")
+val fakeGame: SourceSet = sourceSets.create("fakeGame") {
+    // Mojang's DataFixerUpper, which the fake data fixers build with as vanilla's do; tests get it
+    // from Minecraft's libraries on their own classpath
+    compileClasspath += sourceSets.main.get().compileClasspath.filter {
+        it.name.startsWith("datafixerupper") || it.name.startsWith("fastutil") || it.name.startsWith("guava")
+    }
+}
 val fakeGameJar = tasks.register<Jar>("fakeGameJar") {
     archiveFileName = "fake-game.jar"
     destinationDirectory = layout.buildDirectory.dir("fake-game")

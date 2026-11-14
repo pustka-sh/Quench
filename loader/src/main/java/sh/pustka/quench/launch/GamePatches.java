@@ -2,21 +2,32 @@ package sh.pustka.quench.launch;
 
 import static java.lang.constant.ConstantDescs.CD_String;
 
+import java.lang.classfile.ClassBuilder;
+import java.lang.classfile.ClassElement;
+import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeTransform;
+import java.lang.classfile.Instruction;
 import java.lang.classfile.Label;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.MethodTransform;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.LocalVariable;
+import java.lang.classfile.instruction.LocalVariableType;
+import java.lang.classfile.instruction.NewObjectInstruction;
 import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /** The vanilla changes Quench makes on its own, before any mod loads. */
@@ -52,6 +63,7 @@ final class GamePatches {
         patches.addAll(modelCache());
         patches.addAll(shaderCache());
         patches.addAll(fastStartup(true));
+        patches.addAll(memory(true));
         patches.addAll(List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen()));
         return List.copyOf(patches);
     }
@@ -528,8 +540,308 @@ final class GamePatches {
         patches.addAll(crashReports());
         patches.addAll(anneal());
         patches.addAll(fastStartup(false));
+        patches.addAll(memory(false));
         patches.add(serverBrand());
         return List.copyOf(patches);
+    }
+
+    /**
+     * Memory vanilla spends on things a game seldom or never uses: the data fixers, built only
+     * when something needs upgrading unless {@code -Dquench.lazyDataFixers=false}, see
+     * {@code LazyDataFixers}; the two lock objects in every chunk palette, unless
+     * {@code -Dquench.lightLocks=false}, see {@code LightThreadingDetector}; and on the client,
+     * unifont's glyphs, kept packed unless {@code -Dquench.compactGlyphs=false}, see {@code CompactGlyphs}.
+     */
+    private static List<ClassPatch> memory(boolean client) {
+        List<ClassPatch> patches = new ArrayList<>();
+        if (!"false".equalsIgnoreCase(System.getProperty("quench.lazyDataFixers"))) {
+            patches.addAll(List.of(dataFixers(), fileFixerStandIn(), blockEntityTypeChecks()));
+        }
+        if (!"false".equalsIgnoreCase(System.getProperty("quench.lightLocks"))) {
+            patches.add(threadingDetector());
+        }
+        if (client && !"false".equalsIgnoreCase(System.getProperty("quench.compactGlyphs"))) {
+            patches.add(compactGlyphs());
+        }
+        return patches;
+    }
+
+    /** The unifont provider keeps its glyphs packed: its constructor stores {@code CompactGlyphs.compact}'s map instead of the one it's given. */
+    private static ClassPatch compactGlyphs() {
+        String owner = "net/minecraft/client/gui/font/providers/UnihexProvider";
+        ClassDesc map = ClassDesc.of("net.minecraft.client.gui.font.CodepointMap");
+        return new ClassPatch("net.minecraft.client.gui.font.providers.UnihexProvider", "keep unifont's glyphs packed",
+                applied -> inMethod("<init>", "(Lnet/minecraft/client/gui/font/CodepointMap;)V", (code, element) -> {
+                    if (element instanceof FieldInstruction field && field.opcode() == Opcode.PUTFIELD
+                            && field.owner().asInternalName().equals(owner) && field.name().equalsString("glyphs")) {
+                        code.invokestatic(ClassDesc.of("sh.pustka.quench.impl.client.CompactGlyphs"), "compact", MethodTypeDesc.of(map, map));
+                        applied.run();
+                    }
+                    code.with(element);
+                }));
+    }
+
+    /**
+     * {@code DataFixers} no longer builds the fixers as it loads: its getters and {@code optimize}
+     * go to {@code LazyDataFixers}, which builds them with the class's own {@code addFixers} when
+     * something needs upgrading. The four changes are made together or not at all.
+     */
+    private static ClassPatch dataFixers() {
+        String owner = "net/minecraft/util/datafix/DataFixers";
+        ClassDesc lazy = ClassDesc.of("sh.pustka.quench.impl.LazyDataFixers");
+        ClassDesc fileFixer = ClassDesc.of("net.minecraft.util.filefix.FileFixerUpper");
+        ClassDesc future = ClassDesc.of("java.util.concurrent.CompletableFuture");
+        return new ClassPatch("net.minecraft.util.datafix.DataFixers", "build the data fixers only when something needs upgrading",
+                applied -> new ClassTransform() {
+                    private final Set<String> changed = new HashSet<>();
+
+                    @Override
+                    public void accept(ClassBuilder builder, ClassElement element) {
+                        if (!(element instanceof MethodModel method)) {
+                            builder.with(element);
+                            return;
+                        }
+                        String name = method.methodName().stringValue();
+                        CodeTransform code = switch (name + method.methodType().stringValue()) {
+                            case "getDataFixer()Lcom/mojang/datafixers/DataFixer;" -> replacingBody(name, changed, body -> {
+                                body.invokestatic(lazy, "dataFixer", MethodTypeDesc.of(ClassDesc.of("com.mojang.datafixers.DataFixer")));
+                                body.areturn();
+                            });
+                            case "getFileFixer()Lnet/minecraft/util/filefix/FileFixerUpper;" -> replacingBody(name, changed, body -> {
+                                body.invokestatic(lazy, "fileFixer", MethodTypeDesc.of(fileFixer));
+                                body.areturn();
+                            });
+                            case "optimize(Ljava/util/Set;)Ljava/util/concurrent/CompletableFuture;" -> replacingBody(name, changed, body -> {
+                                body.aload(0);
+                                body.invokestatic(lazy, "optimize", MethodTypeDesc.of(future, ClassDesc.of("java.util.Set")));
+                                body.areturn();
+                            });
+                            case "<clinit>()V" -> withoutBuilding(owner, changed);
+                            default -> null;
+                        };
+                        if (code == null) {
+                            builder.with(element);
+                        } else {
+                            builder.transformMethod(method, MethodTransform.transformingCode(code));
+                        }
+                    }
+
+                    @Override
+                    public void atEnd(ClassBuilder builder) {
+                        if (changed.equals(Set.of("getDataFixer", "getFileFixer", "optimize", "<clinit>"))) {
+                            applied.run();
+                        }
+                    }
+                });
+    }
+
+    /**
+     * The static initializer of {@code DataFixers} without the part that builds the fixers: from
+     * reading the game's data version to storing the file fixer. It must call {@code addFixers}
+     * and store nothing but the two fixers, so the rest of the class's setup stays as it is.
+     */
+    private static CodeTransform withoutBuilding(String owner, Set<String> changed) {
+        return new CodeTransform() {
+            private int stage;
+            private boolean addsFixers;
+            private boolean storesDataFixer;
+            private boolean storesOthers;
+
+            @Override
+            public void accept(CodeBuilder code, CodeElement element) {
+                if (element instanceof LocalVariable || element instanceof LocalVariableType) {
+                    // Debug names for the locals the dropped code used, which no longer exist
+                    return;
+                }
+                if (stage == 0 && isCall(element, "net/minecraft/SharedConstants", "getCurrentVersion", "()Lnet/minecraft/WorldVersion;")) {
+                    stage = 1;
+                } else if (stage != 1) {
+                    code.with(element);
+                } else if (!(element instanceof Instruction)) {
+                    // Line numbers and labels stay
+                    code.with(element);
+                } else if (element instanceof FieldInstruction field && field.opcode() == Opcode.PUTSTATIC) {
+                    boolean own = field.owner().asInternalName().equals(owner);
+                    if (own && field.name().equalsString("FILE_FIXER")) {
+                        stage = 2;
+                    } else if (own && field.name().equalsString("DATA_FIXER")) {
+                        storesDataFixer = true;
+                    } else {
+                        storesOthers = true;
+                    }
+                } else if (element instanceof InvokeInstruction call && call.owner().asInternalName().equals(owner)
+                        && call.name().equalsString("addFixers")) {
+                    addsFixers = true;
+                }
+            }
+
+            @Override
+            public void atEnd(CodeBuilder code) {
+                if (stage == 2 && addsFixers && storesDataFixer && !storesOthers) {
+                    changed.add("<clinit>");
+                }
+            }
+        };
+    }
+
+    /**
+     * Each public method of {@code FileFixerUpper} starts by asking {@code LazyDataFixers} which
+     * file fixer to be: the stand-in becomes the real one, built if need be, except for a world
+     * saved by this version or a newer one, going by the version {@code requiresFileFixing} is
+     * given or the one in the level data {@code fix} is given. The field {@code quenchStandIns}
+     * tells {@code LazyDataFixers} the stand-in is safe to hand out; all five changes are made
+     * together or not at all.
+     */
+    private static ClassPatch fileFixerStandIn() {
+        ClassDesc lazy = ClassDesc.of("sh.pustka.quench.impl.LazyDataFixers");
+        ClassDesc fileFixer = ClassDesc.of("net.minecraft.util.filefix.FileFixerUpper");
+        String fix = "(Lnet/minecraft/world/level/storage/LevelStorageSource$LevelStorageAccess;Lcom/mojang/serialization/Dynamic;"
+                + "Lnet/minecraft/util/worldupdate/UpgradeProgress;";
+        Set<String> methods = Set.of("requiresFileFixing(I)Z", "fix" + fix + ")Lcom/mojang/serialization/Dynamic;",
+                "fix" + fix + "I)Lcom/mojang/serialization/Dynamic;", "applyFileFixers(Lnet/minecraft/util/worldupdate/UpgradeProgress;IILjava/nio/file/Path;)V");
+        return new ClassPatch("net.minecraft.util.filefix.FileFixerUpper", "let a stand-in file fixer hand its work to the real one",
+                applied -> new ClassTransform() {
+                    private final Set<String> hooked = new HashSet<>();
+
+                    @Override
+                    public void accept(ClassBuilder builder, ClassElement element) {
+                        if (!(element instanceof MethodModel method) || !methods.contains(method.methodName().stringValue() + method.methodType().stringValue())
+                                || (method.flags().flagsMask() & ClassFile.ACC_STATIC) != 0) {
+                            builder.with(element);
+                            return;
+                        }
+                        String key = method.methodName().stringValue() + method.methodType().stringValue();
+                        // Qualified: inside a ClassTransform, atStart is its own method
+                        builder.transformMethod(method, MethodTransform.transformingCode(GamePatches.atStart(code -> {
+                            code.aload(0);
+                            if (key.startsWith("requiresFileFixing")) {
+                                // Decided by the world's data version
+                                code.iload(1);
+                                code.invokestatic(lazy, "fileFixerFor", MethodTypeDesc.of(fileFixer, fileFixer, ConstantDescs.CD_int));
+                            } else if (key.startsWith("fix")) {
+                                // Called on every world opened; decided by the version in its level data
+                                code.aload(2);
+                                code.invokestatic(lazy, "fileFixerForWorld", MethodTypeDesc.of(fileFixer, fileFixer, ClassDesc.of("com.mojang.serialization.Dynamic")));
+                            } else {
+                                code.invokestatic(lazy, "fileFixerFor", MethodTypeDesc.of(fileFixer, fileFixer));
+                            }
+                            code.astore(0);
+                            hooked.add(key);
+                        })));
+                    }
+
+                    @Override
+                    public void atEnd(ClassBuilder builder) {
+                        if (hooked.equals(methods)) {
+                            builder.withField("quenchStandIns", ConstantDescs.CD_boolean, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC);
+                            applied.run();
+                        }
+                    }
+                });
+    }
+
+    /** Skips the data fixer check of each vanilla block entity type while the data fixers aren't built; see {@code DataFixerChecks}. */
+    private static ClassPatch blockEntityTypeChecks() {
+        String descriptor = "(Lcom/mojang/datafixers/DSL$TypeReference;Ljava/lang/String;)Lcom/mojang/datafixers/types/Type;";
+        return new ClassPatch("net.minecraft.world.level.block.entity.BlockEntityTypes", "skip data fixer checks while the data fixers aren't built",
+                applied -> ClassTransform.transformingMethodBodies((code, element) -> {
+                    if (isCall(element, "net/minecraft/util/Util", "fetchChoiceType", descriptor)) {
+                        code.invokestatic(DATA_FIXER_CHECKS, "fetchVanillaChoiceType", MethodTypeDesc.ofDescriptor(descriptor));
+                        applied.run();
+                    } else {
+                        code.with(element);
+                    }
+                }));
+    }
+
+    /** A method body replaced whole, exception table included, by the given code; records the method's name in {@code replaced}. */
+    private static CodeTransform replacingBody(String name, Set<String> replaced, Consumer<CodeBuilder> body) {
+        return new CodeTransform() {
+            @Override
+            public void atStart(CodeBuilder code) {
+                body.accept(code);
+                replaced.add(name);
+            }
+
+            @Override
+            public void accept(CodeBuilder code, CodeElement element) {
+                // Vanilla's body is dropped
+            }
+        };
+    }
+
+    /**
+     * Every chunk palette's {@code ThreadingDetector} gets one int of state instead of a
+     * Semaphore and a ReentrantLock: the constructor leaves the two lock fields null, the patch
+     * adds the field {@code quenchState}, and the two checks call {@code LightThreadingDetector}.
+     * All four changes are made together or not at all.
+     */
+    private static ClassPatch threadingDetector() {
+        String owner = "net/minecraft/util/ThreadingDetector";
+        ClassDesc light = ClassDesc.of("sh.pustka.quench.impl.LightThreadingDetector");
+        MethodTypeDesc check = MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.ofInternalName(owner));
+        Set<String> locks = Set.of("java/util/concurrent/Semaphore", "java/util/concurrent/locks/ReentrantLock");
+        return new ClassPatch("net.minecraft.util.ThreadingDetector", "check chunk palettes' threading without two lock objects each",
+                applied -> new ClassTransform() {
+                    private final Set<String> skipped = new HashSet<>();
+                    private final Set<String> replaced = new HashSet<>();
+
+                    @Override
+                    public void accept(ClassBuilder builder, ClassElement element) {
+                        if (!(element instanceof MethodModel method)) {
+                            builder.with(element);
+                            return;
+                        }
+                        String name = method.methodName().stringValue();
+                        boolean noArgs = method.methodType().equalsString("()V");
+                        if (name.equals("<init>") && method.methodType().equalsString("(Ljava/lang/String;)V")) {
+                            builder.transformMethod(method, MethodTransform.transformingCode(withoutLocks()));
+                        } else if (noArgs && (name.equals("checkAndLock") || name.equals("checkAndUnlock"))) {
+                            builder.transformMethod(method, MethodTransform.transformingCode(replacingBody(name, replaced, code -> {
+                                code.aload(0);
+                                code.invokestatic(light, name, check);
+                                code.return_();
+                            })));
+                        } else {
+                            builder.with(element);
+                        }
+                    }
+
+                    /** The constructor stores null where it made each lock, leaving its other work as it is. */
+                    private CodeTransform withoutLocks() {
+                        return new CodeTransform() {
+                            private String making;
+
+                            @Override
+                            public void accept(CodeBuilder code, CodeElement element) {
+                                if (making != null && element instanceof Instruction) {
+                                    // Drop the dup and arguments up to the lock's constructor call
+                                    if (element instanceof InvokeInstruction call && call.opcode() == Opcode.INVOKESPECIAL
+                                            && call.owner().asInternalName().equals(making) && call.name().equalsString("<init>")) {
+                                        skipped.add(making);
+                                        making = null;
+                                    }
+                                } else if (making != null) {
+                                    // Line numbers and labels stay
+                                    code.with(element);
+                                } else if (element instanceof NewObjectInstruction made && locks.contains(made.className().asInternalName())) {
+                                    code.aconst_null();
+                                    making = made.className().asInternalName();
+                                } else {
+                                    code.with(element);
+                                }
+                            }
+                        };
+                    }
+
+                    @Override
+                    public void atEnd(ClassBuilder builder) {
+                        if (skipped.equals(locks) && replaced.size() == 2) {
+                            builder.withField("quenchState", ConstantDescs.CD_int, ClassFile.ACC_PRIVATE);
+                            applied.run();
+                        }
+                    }
+                });
     }
 
     /**
