@@ -24,4 +24,31 @@ public abstract class TongsExtension {
      * {@code DedicatedServerModInitializer} but aren't listed by hand. Defaults to true.
      */
     public abstract Property<Boolean> getGenerateEntrypoints();
+
+    /**
+     * Whether builds and runs use the copies of Minecraft's jars whose line numbers match the
+     * sources {@code genSources} makes, once it has made them, so a debugger stopped in Minecraft's
+     * code shows the right line. Defaults to true for mods, projects with a {@code quench.mod.json},
+     * and false otherwise, so the benchmarks keep running Mojang's jars exactly as they are.
+     */
+    public abstract Property<Boolean> getMatchSourceLines();
+
+    /**
+     * Whether dev runs start Quench's hot reload, which the {@code reload} task drives: changed
+     * classes, Mixins, assets and data swap into the running game. Defaults to true for mods.
+     * Development only: it's never part of a player's game.
+     */
+    public abstract Property<Boolean> getHotReload();
+
+    /**
+     * Whether hot reload runs the game on a JetBrains Runtime with enhanced class redefinition, so
+     * new fields, methods and lambdas swap in too, not only changed method bodies. Defaults to true.
+     */
+    public abstract Property<Boolean> getEnhancedHotReload();
+
+    /**
+     * The JetBrains Runtime to run the game on for enhanced hot reload, as a Java home folder.
+     * Unset, Tongs uses one installed with IntelliJ IDEA, or one Gradle's toolchains download.
+     */
+    public abstract DirectoryProperty getJetbrainsRuntime();
 }

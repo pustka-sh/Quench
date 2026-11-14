@@ -1,0 +1,10 @@
+.gradle/
+build/
+out/
+# The game's folders: worlds, options, logs
+run/
+# IDE files; Tongs writes the run configurations in them, with this machine's paths
+.idea/
+.vscode/
+*.iml
+.kotlin/

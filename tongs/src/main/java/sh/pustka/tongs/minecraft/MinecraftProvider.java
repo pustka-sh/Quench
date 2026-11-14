@@ -25,6 +25,8 @@ import org.gradle.api.logging.Logger;
 
 import sh.pustka.tongs.download.Download;
 import sh.pustka.tongs.download.Downloader;
+import sh.pustka.tongs.sources.LineMap;
+import sh.pustka.tongs.sources.LineNumberRemapper;
 
 /**
  * Downloads a Minecraft version from Mojang into the shared Tongs cache. The client and server
@@ -39,6 +41,9 @@ public final class MinecraftProvider {
     public static final String MINECRAFT_GROUP = "net.minecraft";
     public static final String CLIENT_MODULE = "minecraft-client";
     public static final String SERVER_MODULE = "minecraft-server";
+    /** Copies of the client and server jars whose line numbers match the decompiled sources. */
+    public static final String CLIENT_LINE_MAPPED_MODULE = "minecraft-client-linemapped";
+    public static final String SERVER_LINE_MAPPED_MODULE = "minecraft-server-linemapped";
 
     private final Path root;
     private final Logger logger;
@@ -130,6 +135,84 @@ public final class MinecraftProvider {
             servers.put(id, result);
         }
         return result;
+    }
+
+    /**
+     * Where genSources puts a version's sources: the sources jars go next to the jars they
+     * describe in the local repository, so IDEs attach them on their own; the line map, the
+     * decompiler's log and the stamp saying what made them go in a folder of their own.
+     */
+    public SourcesFiles sources(String id) {
+        Path repo = repository();
+        Path directory = root.resolve("sources").resolve(id);
+        MavenCoordinate client = new MavenCoordinate(MINECRAFT_GROUP, CLIENT_MODULE, id, null);
+        MavenCoordinate mapped = new MavenCoordinate(MINECRAFT_GROUP, CLIENT_LINE_MAPPED_MODULE, id, null);
+        return new SourcesFiles(directory.resolve("stamp.json"), directory.resolve("linemap.txt"), directory.resolve("vineflower.log"),
+                repo.resolve(client.path("jar")), repo.resolve(mapped.path("jar")),
+                repo.resolve(new MavenCoordinate(MINECRAFT_GROUP, CLIENT_LINE_MAPPED_MODULE, id, "sources").path("jar")),
+                repo.resolve(new MavenCoordinate(MINECRAFT_GROUP, CLIENT_MODULE, id, "sources").path("jar")));
+    }
+
+    /** Whether genSources has made this version's sources and line-mapped client with the stamp given. */
+    public boolean hasSources(String id, String stamp) {
+        SourcesFiles files = sources(id);
+        try {
+            return Files.isRegularFile(files.stamp()) && Files.readString(files.stamp()).equals(stamp)
+                    && Files.isRegularFile(files.lineMap()) && Files.isRegularFile(files.lineMappedClientJar())
+                    && Files.isRegularFile(files.sourcesJar());
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** The line-mapped client's notation, once genSources has made it; its POM is written here. */
+    public synchronized String lineMappedClient(String id) {
+        MavenCoordinate mapped = new MavenCoordinate(MINECRAFT_GROUP, CLIENT_LINE_MAPPED_MODULE, id, null);
+        try {
+            writePom(repository().resolve(mapped.pomPath()), mapped);
+        } catch (IOException e) {
+            throw new GradleException("Could not set up the line-mapped Minecraft " + id + " client", e);
+        }
+        return mapped.notation();
+    }
+
+    /**
+     * The line-mapped dedicated server's notation, making it from the unpacked server and the line
+     * map the first time, or again when the sources were made anew. The server's classes are the
+     * client's, byte for byte, so the client's line map fits them.
+     *
+     * @param stamp the stamp of the sources the line map belongs to
+     */
+    public synchronized String lineMappedServer(String id, String stamp) {
+        server(id);
+        SourcesFiles files = sources(id);
+        MavenCoordinate original = new MavenCoordinate(MINECRAFT_GROUP, SERVER_MODULE, id, null);
+        MavenCoordinate mapped = new MavenCoordinate(MINECRAFT_GROUP, SERVER_LINE_MAPPED_MODULE, id, null);
+        Path jar = repository().resolve(mapped.path("jar"));
+        Path madeWith = files.stamp().resolveSibling("server-stamp.json");
+        try {
+            if (!Files.isRegularFile(jar) || !Files.isRegularFile(madeWith) || !Files.readString(madeWith).equals(stamp)) {
+                logger.lifecycle("Tongs: matching the Minecraft {} server's line numbers to the sources", id);
+                LineNumberRemapper.remapJar(repository().resolve(original.path("jar")), jar, LineMap.read(files.lineMap()));
+                Files.writeString(madeWith, stamp);
+            }
+            writePom(repository().resolve(mapped.pomPath()), mapped);
+        } catch (IOException e) {
+            throw new GradleException("Could not make the line-mapped Minecraft " + id + " server", e);
+        }
+        return mapped.notation();
+    }
+
+    /** The jars the client compiles against, other than the client itself, as files; downloads them first if needed. */
+    public List<Path> libraryJars(String id) {
+        List<Path> jars = new ArrayList<>();
+        String client = new MavenCoordinate(MINECRAFT_GROUP, CLIENT_MODULE, id, null).notation();
+        for (String notation : libraries(id).compile()) {
+            if (!notation.equals(client)) {
+                jars.add(repository().resolve(MavenCoordinate.parse(notation).path("jar")));
+            }
+        }
+        return jars;
     }
 
     private ServerFiles installServer(VersionMeta meta) throws IOException {
@@ -351,5 +434,19 @@ public final class MinecraftProvider {
      * @param runtime   Gradle notations for the server jar and every library it runs with
      */
     public record ServerFiles(String mainClass, List<String> runtime) {
+    }
+
+    /**
+     * A version's decompiled sources and what goes with them.
+     *
+     * @param stamp               what made the sources, written last, so it's there only when everything else is
+     * @param lineMap             where each compiled line of the client ends up in the sources
+     * @param clientJar           Mojang's client jar, as downloaded
+     * @param lineMappedClientJar the client with line numbers that match the sources
+     * @param sourcesJar          the sources, next to the line-mapped client
+     * @param clientSourcesJar    the same sources next to Mojang's jar, for reading; its lines don't match them
+     */
+    public record SourcesFiles(Path stamp, Path lineMap, Path log, Path clientJar, Path lineMappedClientJar, Path sourcesJar,
+                               Path clientSourcesJar) {
     }
 }

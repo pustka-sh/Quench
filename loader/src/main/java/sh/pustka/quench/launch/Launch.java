@@ -1,5 +1,6 @@
 package sh.pustka.quench.launch;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -13,9 +14,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -28,6 +31,7 @@ import sh.pustka.quench.launch.mixin.MixinSupport;
 import sh.pustka.quench.launch.mod.ModCandidate;
 import sh.pustka.quench.launch.mod.ModDiscovery;
 import sh.pustka.quench.launch.mod.ModLoadingException;
+import sh.pustka.quench.launch.mod.ModMetadata;
 import sh.pustka.quench.launch.mod.ModResolver;
 import sh.pustka.quench.launch.mod.Version;
 
@@ -80,13 +84,19 @@ final class Launch {
                 urls.add(toUrl(path));
             }
         }
-        // The cache key covers every mod too, so adding, removing or updating one starts a fresh cache
-        TransformCache cache = openCache(urls, patches, gameDirectory);
+        // The cache key covers every mod too, so adding, removing or updating one starts a fresh
+        // cache. Not the mod being developed: its classes are never cached, so rebuilding it keeps the cache
+        List<Path> devFolders = devFolders(mods);
+        TransformCache cache = openCache(urls.stream().filter(url -> !devFolders.contains(toPath(url).toAbsolutePath().normalize())).toList(),
+                patches, gameDirectory);
         GameClassLoader classLoader = new GameClassLoader(urls.toArray(URL[]::new), Launch.class.getClassLoader(), patches,
-                cache, Boolean.getBoolean("quench.transformCache.verify"));
+                cache, Boolean.getBoolean("quench.transformCache.verify"), devFolders);
         Thread.currentThread().setContextClassLoader(classLoader);
         handOver(classLoader, side, mods);
         startMixin(classLoader, side, mods);
+        if (Boolean.getBoolean("quench.hotReload")) {
+            HotReload.start(classLoader, gameDirectory, side, devFolders, metadataFiles(mods, devFolders));
+        }
 
         MethodHandle main = MethodHandles.publicLookup().findStatic(
                 classLoader.loadClass(minecraftMain), "main", MethodType.methodType(void.class, String[].class));
@@ -109,6 +119,38 @@ final class Launch {
             LOGGER.info("Loading {} {}: {}", mods.size(), mods.size() == 1 ? "mod" : "mods", list);
         }
         return mods;
+    }
+
+    /** The folders of the mod being developed, as Tongs passes them in quench.devMod, if that mod loads. */
+    private static List<Path> devFolders(List<ModCandidate> mods) {
+        String property = System.getProperty(ModDiscovery.DEV_MOD_PROPERTY);
+        if (property == null || property.isBlank()) {
+            return List.of();
+        }
+        Set<Path> dev = new HashSet<>();
+        for (String path : property.split(File.pathSeparator)) {
+            if (!path.isBlank()) {
+                dev.add(Path.of(path).toAbsolutePath().normalize());
+            }
+        }
+        for (ModCandidate mod : mods) {
+            List<Path> paths = mod.paths().stream().map(path -> path.toAbsolutePath().normalize()).toList();
+            if (!paths.isEmpty() && dev.containsAll(paths)) {
+                return paths;
+            }
+        }
+        return List.of();
+    }
+
+    /** The files the mod being developed has that the game reads only as it starts: its metadata and Mixin configs. */
+    private static Set<String> metadataFiles(List<ModCandidate> mods, List<Path> devFolders) {
+        Set<String> files = new HashSet<>(Set.of(ModMetadata.FILE));
+        for (ModCandidate mod : mods) {
+            if (mod.paths().stream().map(path -> path.toAbsolutePath().normalize()).toList().equals(devFolders)) {
+                files.addAll(mod.metadata().mixins());
+            }
+        }
+        return files;
     }
 
     /**

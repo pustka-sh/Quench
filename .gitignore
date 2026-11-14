@@ -3,5 +3,7 @@ build/
 out/
 run/
 .idea/
+# Tongs writes VS Code launch configurations here, with this machine's paths
+.vscode/
 *.iml
 .kotlin/

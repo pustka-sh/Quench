@@ -1,5 +1,6 @@
 package sh.pustka.quench.launch;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -16,14 +17,18 @@ import java.nio.file.Path;
 import java.security.CodeSigner;
 import java.security.CodeSource;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -62,13 +67,34 @@ final class GameClassLoader extends URLClassLoader implements GameAccess {
     /** The jars and folders among this loader's URLs, for telling whether a resource is in one of them. */
     private final Set<Path> ownSources;
     private volatile ClassProcessor processor;
+    /**
+     * The folders of the mod being developed, which change while the game runs. Their classes are
+     * read from there every time and never cached, so the transform cache stays the same however
+     * often the mod is rebuilt.
+     */
+    private final List<Path> devFolders;
+    /** Each class in the dev folders, by name, with its folder; looked up again when hot reload asks. */
+    private volatile Map<String, Path> devClasses;
+    /**
+     * The bytes each dev class was last defined from, or handed to Mixin as, for telling which
+     * changed since and how. Only kept in development, for a mod's own classes.
+     */
+    private final Map<String, byte[]> devClassBytes = new ConcurrentHashMap<>();
 
     GameClassLoader(URL[] urls, ClassLoader parent, List<ClassPatch> patches) {
-        this(urls, parent, patches, TransformCache.disabled(), false);
+        this(urls, parent, patches, TransformCache.disabled(), false, List.of());
     }
 
-    /** @param verifyCache patch every class anyway and report cached bytes that differ, for debugging the cache */
+    /** A loader with no mod being developed among its sources. */
     GameClassLoader(URL[] urls, ClassLoader parent, List<ClassPatch> patches, TransformCache cache, boolean verifyCache) {
+        this(urls, parent, patches, cache, verifyCache, List.of());
+    }
+
+    /**
+     * @param verifyCache patch every class anyway and report cached bytes that differ, for debugging the cache
+     * @param devFolders  the classes and resources folders of the mod being developed, also among the URLs
+     */
+    GameClassLoader(URL[] urls, ClassLoader parent, List<ClassPatch> patches, TransformCache cache, boolean verifyCache, List<Path> devFolders) {
         super("quench-game", urls, parent);
         this.transformer = new Transformer(patches, this);
         this.cache = cache;
@@ -81,6 +107,30 @@ final class GameClassLoader extends URLClassLoader implements GameAccess {
             }
         }
         this.ownSources = own;
+        this.devFolders = devFolders.stream().map(path -> path.toAbsolutePath().normalize()).toList();
+        this.devClasses = scanDevClasses();
+    }
+
+    /** Every class file in the dev folders, by class name. The first folder to have a class wins, as on a class path. */
+    private Map<String, Path> scanDevClasses() {
+        Map<String, Path> classes = new HashMap<>();
+        for (Path folder : devFolders) {
+            if (!Files.isDirectory(folder)) {
+                continue;
+            }
+            try (Stream<Path> files = Files.walk(folder)) {
+                files.filter(file -> file.getFileName().toString().endsWith(".class")).forEach(file -> {
+                    String relative = folder.relativize(file).toString().replace(File.separatorChar, '/');
+                    String name = relative.substring(0, relative.length() - ".class".length()).replace('/', '.');
+                    if (!name.endsWith("module-info") && !name.endsWith("package-info")) {
+                        classes.putIfAbsent(name, folder);
+                    }
+                });
+            } catch (IOException | UncheckedIOException e) {
+                LOGGER.warn("Couldn't list the classes in {}", folder, e);
+            }
+        }
+        return Map.copyOf(classes);
     }
 
     @Override
@@ -216,6 +266,13 @@ final class GameClassLoader extends URLClassLoader implements GameAccess {
      */
     private Class<?> defineGameClass(String name) throws ClassNotFoundException {
         ClassProcessor processor = this.processor;
+        Path devFolder = devClasses.get(name);
+        if (devFolder != null) {
+            byte[] original = readDevClass(devFolder, name);
+            devClassBytes.put(name, original);
+            byte[] bytes = transformer.targets(name) ? transformer.transform(name, original) : original;
+            return define(name, bytes, toUrl(devFolder.toUri().toString()), processor);
+        }
         TransformCache.Entry cached = cache.get(name);
         if (cached != null && !verifyCache) {
             return cached instanceof TransformCache.Stored stored ? define(name, stored.bytes(), stored.source(), processor) : generated(name, processor);
@@ -273,6 +330,13 @@ final class GameClassLoader extends URLClassLoader implements GameAccess {
     @Override
     public byte[] originalBytes(String name) throws ClassNotFoundException, IOException {
         String path = name.replace('.', '/') + ".class";
+        Path devFolder = devClasses.get(name);
+        if (devFolder != null) {
+            // Such as the mod's own Mixin classes: read fresh, never cached, since they change as the mod is rebuilt
+            byte[] bytes = readDevClass(devFolder, name);
+            devClassBytes.putIfAbsent(name, bytes);
+            return bytes;
+        }
         if (!isParentOnly(name)) {
             TransformCache.Entry cached = cache.get(name);
             if (!verifyCache && cached instanceof TransformCache.Stored stored && !stored.patched()) {
@@ -319,6 +383,99 @@ final class GameClassLoader extends URLClassLoader implements GameAccess {
                     // Another thread defined it first
                 }
             }
+        }
+    }
+
+    // Hot reload: the mod being developed changes while the game runs
+
+    /** Looks through the dev folders again, so classes added since the game started load from there too. */
+    void rescanDevClasses() {
+        devClasses = scanDevClasses();
+    }
+
+    boolean isDevClass(String name) {
+        return devClasses.containsKey(name);
+    }
+
+    /**
+     * A dev class whose class file changed since this loader defined it, or since Mixin read it.
+     *
+     * @param previous the bytes it was defined or read from
+     * @param current  the class file's bytes now
+     */
+    record DevClassChange(String name, byte[] previous, byte[] current) {
+    }
+
+    /** The dev classes this loader has defined, or handed to Mixin, whose class files changed since, by name. */
+    List<DevClassChange> changedDevClasses() {
+        List<DevClassChange> changed = new ArrayList<>();
+        for (Map.Entry<String, byte[]> entry : new TreeMap<>(devClassBytes).entrySet()) {
+            Path folder = devClasses.get(entry.getKey());
+            if (folder == null) {
+                continue;
+            }
+            try {
+                byte[] bytes = readDevClass(folder, entry.getKey());
+                if (!Arrays.equals(bytes, entry.getValue())) {
+                    changed.add(new DevClassChange(entry.getKey(), entry.getValue(), bytes));
+                }
+            } catch (ClassNotFoundException e) {
+                // Deleted between the listing and now; see removedDevClasses
+            }
+        }
+        return changed;
+    }
+
+    /** Dev classes this loader has defined whose class files are gone. A defined class can't be taken back. */
+    List<String> removedDevClasses() {
+        return devClassBytes.keySet().stream().filter(name -> !devClasses.containsKey(name)).sorted().toList();
+    }
+
+    /** Notes the bytes a dev class was redefined from, so it only counts as changed when it changes again. */
+    void redefinedDevClass(String name, byte[] original) {
+        devClassBytes.put(name, original);
+    }
+
+    /** What defining a class from these bytes would give, Quench's patches and Mixin included: the bytes to redefine it with. */
+    byte[] definitionBytes(String name, byte[] original) {
+        return afterMixin(name, transformer.targets(name) ? transformer.transform(name, original) : original);
+    }
+
+    /** A class's bytes after Mixin, from its bytes before: what Mixin makes of them now, a reloaded Mixin included. */
+    byte[] afterMixin(String name, byte[] beforeMixin) {
+        ClassProcessor processor = this.processor;
+        return processor == null ? beforeMixin : processor.process(name, beforeMixin);
+    }
+
+    /** A class's bytes as defining it would make them, before Mixin: for applying a changed Mixin to a class already loaded. */
+    byte[] beforeMixin(String name) throws ClassNotFoundException {
+        Path devFolder = devClasses.get(name);
+        if (devFolder != null) {
+            byte[] original = readDevClass(devFolder, name);
+            return transformer.targets(name) ? transformer.transform(name, original) : original;
+        }
+        if (cache.get(name) instanceof TransformCache.Stored stored) {
+            return toArray(stored.bytes());
+        }
+        String path = name.replace('.', '/') + ".class";
+        URL url = findResource(path);
+        if (url == null) {
+            throw new ClassNotFoundException(name);
+        }
+        byte[] original = read(url, path, name);
+        return transformer.targets(name) ? transformer.transform(name, original) : original;
+    }
+
+    /** The class if this loader has defined it, or null. */
+    Class<?> loadedClass(String name) {
+        return findLoadedClass(name);
+    }
+
+    private static byte[] readDevClass(Path folder, String name) throws ClassNotFoundException {
+        try {
+            return Files.readAllBytes(folder.resolve(name.replace('.', '/') + ".class"));
+        } catch (IOException e) {
+            throw new ClassNotFoundException(name, e);
         }
     }
 

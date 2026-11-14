@@ -42,6 +42,7 @@ final class GamePatches {
     private static final ClassDesc SHADER_CACHE = ClassDesc.of("sh.pustka.quench.impl.client.ShaderCache");
     private static final ClassDesc QUENCH_CRASHES = ClassDesc.of("sh.pustka.quench.impl.crash.QuenchCrashes");
     private static final ClassDesc ANNEAL = ClassDesc.of("sh.pustka.quench.impl.anneal.Anneal");
+    private static final ClassDesc DEV_RELOADS = ClassDesc.of("sh.pustka.quench.impl.dev.DevReloads");
     private static final ClassDesc ITEM_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.ItemPlaceholders");
     private static final ClassDesc ENTITY_PLACEHOLDERS = ClassDesc.of("sh.pustka.quench.impl.anneal.EntityPlaceholders");
     private static final ClassDesc FAST_STARTUP = ClassDesc.of("sh.pustka.quench.impl.FastStartup");
@@ -64,6 +65,7 @@ final class GamePatches {
         patches.addAll(shaderCache());
         patches.addAll(fastStartup(true));
         patches.addAll(memory(true));
+        patches.addAll(hotReload());
         patches.addAll(List.of(clientBrand(), serverBrand(), windowTitle(), titleScreen()));
         return List.copyOf(patches);
     }
@@ -541,6 +543,7 @@ final class GamePatches {
         patches.addAll(anneal());
         patches.addAll(fastStartup(false));
         patches.addAll(memory(false));
+        patches.addAll(hotReload());
         patches.add(serverBrand());
         return List.copyOf(patches);
     }
@@ -998,6 +1001,23 @@ final class GamePatches {
                     code.invokestatic(ANNEAL, "onChunkLoad", MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.of("net.minecraft.nbt.CompoundTag")));
                     applied.run();
                 })));
+    }
+
+    /**
+     * In development with hot reload on, lets it find the running server, integrated or dedicated,
+     * to reload data packs when a mod's data changes. Without hot reload this isn't patched in.
+     */
+    private static List<ClassPatch> hotReload() {
+        if (!Boolean.getBoolean("quench.hotReload")) {
+            return List.of();
+        }
+        ClassDesc server = ClassDesc.of("net.minecraft.server.MinecraftServer");
+        return List.of(new ClassPatch("net.minecraft.server.MinecraftServer", "let hot reload reload data packs",
+                applied -> inMethod("loadLevel", "()V", atStart(code -> {
+                    code.aload(0);
+                    code.invokestatic(DEV_RELOADS, "onServerStarting", MethodTypeDesc.of(ConstantDescs.CD_void, server));
+                    applied.run();
+                }))));
     }
 
     /** Lets Anneal back up the world before any of it loads, if the mod list changed since last time. */

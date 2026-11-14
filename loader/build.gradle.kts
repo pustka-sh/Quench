@@ -1,12 +1,28 @@
 plugins {
     // The loader's game-side hooks compile against Minecraft like any mod
     id("sh.pustka.tongs")
+    // Mods outside this repo, such as the template's, get Quench from a Maven repository
+    `maven-publish`
 }
 
 group = "sh.pustka.quench"
 version = "0.1.0-SNAPSHOT"
 
 base.archivesName = "quench"
+
+java {
+    // So a mod's IDE shows Quench's API with its sources and comments
+    withSourcesJar()
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("quench") {
+            artifactId = "quench"
+            from(components["java"])
+        }
+    }
+}
 
 tongs {
     minecraftVersion = providers.gradleProperty("minecraftVersion")
@@ -55,10 +71,14 @@ dependencies {
 }
 
 tasks.jar {
-    // Read at launch and shown in the window title and on the title screen
     manifest.attributes(
+        // Read at launch and shown in the window title and on the title screen
         "Implementation-Title" to "Quench",
         "Implementation-Version" to project.version,
+        // Hot reload: Tongs' dev runs start Quench's jar as a Java agent, which hands it class redefinition
+        "Premain-Class" to "sh.pustka.quench.launch.DevAgent",
+        "Agent-Class" to "sh.pustka.quench.launch.DevAgent",
+        "Can-Redefine-Classes" to "true",
     )
 }
 
@@ -75,9 +95,13 @@ tasks.test {
     doFirst { testRun.get().asFile.mkdirs() }
     val jar = fakeGameJar.flatMap { it.archiveFile }
     val modJar = fakeModJar.flatMap { it.archiveFile }
+    // Quench's own jar as a Java agent, as in a dev run with hot reload, so its tests can redefine classes
+    val agentJar = tasks.jar.flatMap { it.archiveFile }
     inputs.file(jar).withPropertyName("fakeGameJar")
     inputs.file(modJar).withPropertyName("fakeModJar")
+    inputs.file(agentJar).withPropertyName("agentJar")
     jvmArgumentProviders.add(CommandLineArgumentProvider {
-        listOf("-Dquench.test.fakeGame=${jar.get().asFile.absolutePath}", "-Dquench.test.fakeMod=${modJar.get().asFile.absolutePath}")
+        listOf("-Dquench.test.fakeGame=${jar.get().asFile.absolutePath}", "-Dquench.test.fakeMod=${modJar.get().asFile.absolutePath}",
+            "-javaagent:${agentJar.get().asFile.absolutePath}")
     })
 }

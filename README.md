@@ -6,15 +6,16 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. There's no mod API yet beyond entrypoints.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. There's no mod API yet beyond entrypoints.
 
 ## What's here
 
 | Directory | What it is |
 | --- | --- |
 | [`loader/`](loader) | The Quench loader (`sh.pustka.quench`): launch entries, game class loader and class patching |
-| [`tongs/`](tongs) | Tongs (`sh.pustka.tongs`), the Gradle plugin for Quench mods: sets up Minecraft and runs the game |
+| [`tongs/`](tongs) | Tongs (`sh.pustka.tongs`), the Gradle plugin for Quench mods: sets up Minecraft, checks and runs the mod, and hot-reloads it |
 | [`example-mod/`](example-mod) | A test project that uses Tongs and runs the game through Quench |
+| [`template/`](template) | A mod to start from, as its own Gradle build: one Mixin, a CI workflow and a README; see [Starting a new mod](#starting-a-new-mod) |
 | [`bench/`](bench) | The startup benchmark: a harness, a probe agent, one launch profile per loader it compares, and a generator for 200 test mods |
 
 ## Requirements
@@ -39,13 +40,27 @@ The client runs from `example-mod/run/` as an offline player named `Dev`. Single
 
 The server runs from `example-mod/run/server/`. On its first run it writes `eula.txt` and stops. Set `eula=true` in that file to accept the [Minecraft EULA](https://aka.ms/MinecraftEULA); Tongs never accepts it for you. Type `stop` in the console to shut the server down.
 
+## Starting a new mod
+
+[`template/`](template) is a complete mod, built on its own rather than as part of this repo's build. Copy the folder to start one; its [README](template/README.md) covers building, running, IDEs, hot reload and renaming it.
+
+It gets Quench and Tongs from a Maven repository. Until they're published, publish them to Maven Local from this repo:
+
+```bash
+./gradlew :loader:publishToMavenLocal :tongs:publishToMavenLocal
+```
+
+That writes `sh.pustka.quench:quench` and the `sh.pustka.tongs` plugin, both `0.1.0-SNAPSHOT`, into `~/.m2/repository`. The template's CI workflow does the same from a checkout of this repo before building the mod. A copy of the template outside this repo built, ran its mod through Quench, and hot-reloaded a change to it into the running client.
+
 ## Tests
 
 ```bash
 ./gradlew test :tongs:test
 ```
 
-The loader's tests run against a small fake game jar built from [`loader/src/fakeGame`](loader/src/fakeGame), so they don't need Minecraft. Its classes have the same shape as the vanilla code Quench patches.
+The loader's tests run against a small fake game jar built from [`loader/src/fakeGame`](loader/src/fakeGame), so they don't need Minecraft. Its classes have the same shape as the vanilla code Quench patches. They run with Quench's jar as a Java agent, as dev runs with hot reload do, so they can redefine classes.
+
+Tongs' tests run on Java 25. They compile small mods against stand-ins for Quench's API, Mixin and the game, and one decompiles a tiny jar with Vineflower.
 
 ## Benchmarks
 
@@ -209,6 +224,10 @@ tongs {
     // serverRunDirectory = layout.projectDirectory.dir("run/server")
     // username = "Dev"
     // generateEntrypoints = true // see Build-time checks
+    // matchSourceLines = true // for mods; see Minecraft's sources
+    // hotReload = true // for mods; see Hot reload
+    // enhancedHotReload = true
+    // jetbrainsRuntime = file("...") // a JetBrains Runtime to use for it
 }
 
 dependencies {
@@ -226,6 +245,66 @@ Tongs applies `java-library`, picks the Java toolchain from Mojang's version fil
 | `downloadAssets` | Downloads textures, sounds and language files (`runClient` depends on it) |
 | `clientLaunchSpec`, `serverLaunchSpec` | Write the exact command `runClient` or `runServer` would run to `build/tongs/launch/`, without starting the game |
 | `processModMetadata` | Checks `quench.mod.json` and the Mixin configs, and writes the `quench.mod.json` that goes in the mod, with every entrypoint listed ([Build-time checks](#build-time-checks)). `classes`, and so `jar` and the run tasks, depend on it |
+| `genSources` | Decompiles Minecraft so IDEs show its sources, and makes copies of its jars whose line numbers match them ([Minecraft's sources](#minecrafts-sources)). Done once per Minecraft version |
+| `genIntellijRuns`, `genVsCodeRuns` | Write IntelliJ IDEA or VS Code run configurations for the client and the server ([IDE run configurations](#ide-run-configurations)) |
+| `reload` | Swaps the rebuilt mod into the game it's running in, without a restart ([Hot reload](#hot-reload)). With `--continuous`, it rebuilds and swaps on every save |
+
+### Minecraft's sources
+
+```bash
+./gradlew genSources
+```
+
+Minecraft 26.x ships unobfuscated, so readable sources only take decompiling, with no remapping. `genSources` decompiles the client jar with [Vineflower](https://github.com/Vineflower/vineflower), the decompiler Fabric Loom and NeoForge use, and keeps the result in `~/.gradle/caches/tongs`, shared by every project. It runs once per Minecraft version; after that it only checks the sources are there. On the benchmark machine, 26.3's client took 33 s, into 7,301 source files, with no warnings or errors from Vineflower.
+- **In the IDE:** the sources jar sits next to the jar it describes in Tongs' local Maven repository, so IntelliJ and VS Code attach it the way they attach any library's sources. Reload the Gradle project after the first `genSources`.
+- **IntelliJ:** importing or reloading the project runs `genSources` as part of the import, so there's nothing to run by hand.
+- **Matching lines:** decompiled code is laid out differently from Mojang's, so a debugger stopped in Minecraft's code would point at the wrong line of the sources. So `genSources` also makes a copy of the client jar with each line number rewritten to where that line landed in the sources, using the line map Vineflower reports. Mods then compile and run against that copy, and breakpoints in Minecraft's code land where they should.
+  - **Only the line numbers change:** each is rewritten in place in the class file, so everything else stays exactly as Mojang compiled it. Mojang's signature files are left out, since its classes no longer match them; Quench doesn't check signatures anyway.
+  - **The server:** its classes are the client's, byte for byte, so `runServer` gets the same treatment from the client's line map, the first time it runs after `genSources`.
+  - **Who gets them:** mods, meaning projects with a `quench.mod.json`. Others, such as the benchmark's launch profiles, keep Mojang's jars exactly as they are, so timings stay comparable. `tongs { matchSourceLines = false }` turns the copies off for a mod too.
+- **Updating:** a new Minecraft version, or a Tongs that brings a newer Vineflower, makes the sources again; the stamp in `~/.gradle/caches/tongs/sources/<version>/` says what they were made with. Vineflower's warnings are in `vineflower.log` there.
+- **Checked:** in the line-mapped 26.3 jar, `DedicatedServer.initServer` starts at line 167 of the decompiled `DedicatedServer.java`, the method's first statement, and goes on to 182 and 183, its next two.
+
+### Hot reload
+
+```bash
+./gradlew reload --continuous
+```
+
+While the game runs from `runClient`, `runServer` or an IDE run configuration, `reload` swaps the rebuilt mod into it, without a restart. With `--continuous`, Gradle rebuilds on every save and swaps the result in, so a change shows up in the game a few seconds after saving it. `reload` reaches every game the project started, client and server.
+- **Code:** changed classes are redefined in place with the JVM's class redefinition, through the same Quench patches and Mixins they were first defined with, so the next call runs the new code.
+- **Mixins:** Mixin reads a changed Mixin class again, and the classes it targets are made anew with it, so an `@Inject` handler's new body runs in vanilla's code too.
+- **Bigger changes:** a plain JVM only swaps method bodies. So the dev runs use a JetBrains Runtime with `-XX:+AllowEnhancedClassRedefinition`, which also takes new and removed fields and methods, lambdas, and new classes.
+  - **Which one:** `tongs { jetbrainsRuntime = ... }` if it's set. Otherwise one already on this machine: IntelliJ IDEA's own, Toolbox's, or one IntelliJ or Gradle downloaded. Otherwise Gradle's toolchains download one, about 600 MB, once; the template's settings have the resolver for that.
+  - **The collector:** its enhanced redefinition works only with G1 or Serial, so dev runs of the client use G1 instead of the ZGC Mojang's arguments ask for. Players' games are unaffected.
+  - **Without it:** `enhancedHotReload = false` runs the toolchain's JVM, and a change it can't take swaps nothing and says what it would need, such as "adds the method lambda$crashIfAsked$0, a lambda's body".
+- **Assets and data:** a changed asset reloads the client's resources, as F3+T does; changed data reloads the server's data packs, as `/reload` does, on a dedicated server or a singleplayer world's.
+- **What it can't do:** `quench.mod.json` and Mixin configs are read only as the game starts, so a change to either says to restart. A deleted class stays loaded until then too. Content registered straight into vanilla's registries can't be registered again once they've frozen; re-running registrations and event bindings after a swap waits for Quench's own events and registration API.
+- **The IDE's own HotSwap:** IntelliJ's debugger, or VS Code's, can swap classes too. Quench sees those swaps and gives them its patches and Mixins, as when the class was defined. Only `reload` re-applies a changed Mixin, since the debugger can't swap a Mixin class.
+- **In the IDEs:** `genIntellijRuns` writes a "Hot Reload" Gradle configuration that runs `reload --continuous`, and `genVsCodeRuns` adds a background task that does.
+
+How it works: Tongs starts the game with Quench's jar as a Java agent (`-javaagent`) and `-Dquench.hotReload=true`. Quench then listens on a port on this machine, and writes the port and a token to `.quench/dev/hot-reload.json` in the game directory, which `reload` reads. Only mods' dev runs get any of this, by default; `hotReload = false` turns it off. The installed game never has it.
+
+The dev runs also keep the mod being developed out of the [transform cache](#transform-cache): its classes are read from its build folders every time and never cached. So rebuilding it no longer starts a fresh cache for all of Minecraft's classes.
+
+Checked in the example mod, without restarting the game:
+- **Client:** a Mixin handler's new log line, and a new method with a lambda in a mod class, both ran when the title screen opened again. A changed language file reloaded the resources.
+- **Dedicated server:** a new method and lambda swapped in, its Mixin was applied again to `DedicatedServer`, and a changed loot table reloaded the data packs.
+
+### IDE run configurations
+
+Each IDE gets a client and a server configuration, named after the project, such as "example-mod Client". They launch the game through Quench with the mod being developed, exactly as `runClient` and `runServer` do: the same main class, JVM flags, game arguments, Java and folders. They're made from launch specs that `clientIdeLaunchSpec` and `serverIdeLaunchSpec` write without building anything, so an IDE import never waits on compiling the mod or fails because it doesn't compile.
+- **IntelliJ IDEA:** importing or reloading the Gradle project writes them into `.idea/runConfigurations`, or run `./gradlew genIntellijRuns`.
+  - **Debugging:** they're plain Application configurations on the module's classpath, so IntelliJ's debugger and its HotSwap work as for any program.
+  - **Before each launch:** Gradle's `classes` builds the mod and checks it, and the client's also runs `downloadAssets`.
+  - **The server:** IntelliJ's module classpath is the client's, so the server configuration takes the client jar off it and puts Mojang's server jar on, as `runServer` has.
+  - **Where:** the root project's `.idea`, and a subproject's own `.idea` too if it was opened on its own.
+- **VS Code:** run `./gradlew genVsCodeRuns`, which adds the configurations to `.vscode/launch.json` and, for building first, a task to `.vscode/tasks.json`.
+  - **The command:** each configuration carries its whole command, classpath included, since VS Code's Java debugger takes it as given.
+  - **Your own entries:** configurations and tasks with other names are kept. Comments in those files don't survive the rewrite.
+  - **Opening it:** open the root project's folder, which has `gradlew`, with the Java extensions installed, so VS Code imports the Gradle build and finds Minecraft's sources.
+
+Both run the mod from Gradle's build folders, so build with Gradle, which the configurations do before each launch, rather than an IDE's own compiler. Paths in them are this machine's, so neither folder belongs in version control; `.vscode` is in this repo's `.gitignore`.
 
 ## Writing a mod
 

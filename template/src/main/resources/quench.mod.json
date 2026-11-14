@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "examplemod",
+  "version": "${version}",
+  "name": "Example Mod",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.example.examplemod.ExampleMod"]
+  },
+  "mixins": ["examplemod.mixins.json"],
+  "depends": {
+    "quench": "0.1.x",
+    "minecraft": "26.3.x"
+  }
+}
