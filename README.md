@@ -4,8 +4,6 @@ Quench is a mod loader for Minecraft: Java Edition, built as an alternative to F
 
 Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its tooling compile against Mojang's jar directly, with no remapping step.
 
-The full design is in [Minecraft Loader Spec.md](Minecraft%20Loader%20Spec.md).
-
 > **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. There's no mod API yet beyond entrypoints.
 
 ## What's here
@@ -420,7 +418,7 @@ The config is a standard Mixin config. Classes under `client` or `server` apply 
 - **Configs:** each mod's config is read from that mod's own jar, without searching every jar for it. A file Mixin asks for that no jar has is searched for only once; Mixin asks for its default refmap, `mixin.refmap.json`, once per config that names none. With 200 mods, Mixin's 400 lookups went from 49 ms to 16 ms.
 - **Mod ids in stack traces:** as Fabric Loader does, Quench tags each config with its mod's id. Methods a mod injects are then named for it, such as `handler$zza000$examplemod$onInit`, and a crash report can tell whose they are.
 
-The spec's [Mod API design](Minecraft%20Loader%20Spec.md#mod-api-design) explains why mods that use Mixins count as tied to one Minecraft version.
+A mod that uses Mixins counts as tied to one Minecraft version: Mixins patch Minecraft's own classes and methods by name, and any release can change them.
 
 ### Build-time checks
 
