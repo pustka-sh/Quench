@@ -6,6 +6,16 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 > **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. There's no mod API yet beyond entrypoints.
 
+## At a glance
+
+- **Release:** `0.1.0-alpha.1`, an early alpha for mod developers and people who like measuring things. It's not ready for players yet.
+- **Minecraft versions:** 26.3, on Java 25. Older versions aren't planned.
+- **What it improves:** startup time and memory, measured against vanilla, Fabric, and Fabric with Sodium, Lithium and FerriteCore. The methodology, every run's raw data and the regressions are published in [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks). Quench has no rendering optimizations yet.
+- **Fabric mods:** Quench doesn't run them, and has no compatibility layer. Mods are built for Quench, with a `quench.mod.json`. Many Fabric mods for 26.x port quickly: [Porting a Fabric mod](docs/porting-from-fabric.md).
+- **Installing it as a player:** not possible yet. There's no installer or launcher support yet; both are planned. For now Quench runs through Tongs, from a mod project or the benchmarks.
+- **Making a mod:** copy [`template/`](template), and see [Starting a new mod](#starting-a-new-mod).
+- **Problems and feedback:** [open an issue](https://github.com/pustka-sh/Quench/issues/new/choose). Problems getting started are fixed first.
+
 ## What's here
 
 | Directory | What it is |
@@ -14,7 +24,8 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 | [`tongs/`](tongs) | Tongs (`sh.pustka.tongs`), the Gradle plugin for Quench mods: sets up Minecraft, checks and runs the mod, and hot-reloads it |
 | [`example-mod/`](example-mod) | A test project that uses Tongs and runs the game through Quench |
 | [`template/`](template) | A mod to start from, as its own Gradle build: one Mixin, a CI workflow and a README; see [Starting a new mod](#starting-a-new-mod) |
-| [`bench/`](bench) | The startup benchmark: a harness, a probe agent, one launch profile per loader it compares, and a generator for 200 test mods |
+| [`bench/`](bench) | The benchmark: a harness, a probe agent, one launch profile per configuration it compares, and a generator for test mods. Published results are in [quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) |
+| [`docs/`](docs) | Guides: [porting a Fabric mod](docs/porting-from-fabric.md) |
 
 ## Requirements
 
@@ -756,4 +767,4 @@ Today Quench makes these changes:
 
 Quench never redistributes Minecraft. Tongs downloads the game from Mojang on your machine. Quench is not affiliated with Mojang or Microsoft.
 
-The license hasn't been chosen yet (MIT or LGPL, see the spec).
+Quench doesn't have a license yet. Until it has one, its source is public to read, but no license is granted to copy, modify or redistribute it. [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) is under the MIT License.

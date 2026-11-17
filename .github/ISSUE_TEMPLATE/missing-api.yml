@@ -1,0 +1,25 @@
+name: Missing API or porting blocker
+description: Your mod needs something Quench doesn't offer yet, or a Fabric mod couldn't be ported.
+labels: ["api"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Quench's API grows from what real mods need. See [Porting a Fabric mod](https://github.com/pustka-sh/Quench/blob/main/docs/porting-from-fabric.md) for what works today.
+  - type: textarea
+    id: need
+    attributes:
+      label: What does your mod need to do?
+      description: The behavior, not the API you'd expect. For example, "run code every server tick" or "add items to a creative tab".
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+      description: The Fabric API call, NeoForge event or Mixin you use now, if any.
+  - type: input
+    id: mod
+    attributes:
+      label: Your mod
+      description: A link, if it's public. It helps to see real code.

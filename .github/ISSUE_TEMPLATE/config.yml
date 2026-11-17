@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Benchmark results and methodology
+    url: https://github.com/pustka-sh/quench-benchmarks/issues
+    about: Your own benchmark results, questions about the numbers, or problems running the benchmark protocol.

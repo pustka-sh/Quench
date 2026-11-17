@@ -1,0 +1,45 @@
+name: Bug or crash
+description: Something in Quench or Tongs is wrong, crashes, or behaves differently from vanilla.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Copy template/
+        2. Add a Mixin into ...
+        3. ./gradlew runClient
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Crash report or log
+      description: Quench's crash reports name the mod a crash points at. Paste the whole report, or `logs/latest.log`.
+      render: shell
+  - type: textarea
+    id: mods
+    attributes:
+      label: Mods
+      description: Every mod in the mods folder, with versions. "Only the template" is a fine answer.
+  - type: input
+    id: versions
+    attributes:
+      label: Quench, Tongs and Minecraft versions
+      placeholder: Quench 0.1.0-alpha.1, Tongs 0.1.0-alpha.1, Minecraft 26.3
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: OS, Java and GPU
+    validations:
+      required: true

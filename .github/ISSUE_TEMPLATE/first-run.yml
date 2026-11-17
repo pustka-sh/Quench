@@ -1,0 +1,50 @@
+name: Couldn't get started
+description: The template, a build, or the game didn't work the first time you tried it.
+labels: ["first run"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Quench. Problems on the first try are the ones we fix first, so every detail helps.
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where did it stop?
+      options:
+        - Building the template (./gradlew build)
+        - Downloading Minecraft or Java
+        - Starting the client (runClient)
+        - Starting the server (runServer)
+        - Setting up the IDE (genSources, run configurations)
+        - Hot reload
+        - Running the benchmarks
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you run, and what happened?
+      description: The exact command, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Output
+      description: The Gradle output from the first error onward, or the game's `logs/latest.log`. Crash reports are in `crash-reports/`.
+      render: shell
+  - type: input
+    id: versions
+    attributes:
+      label: Quench and Tongs version
+      placeholder: 0.1.0-alpha.1
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: OS, Java and GPU
+      placeholder: Windows 11 23H2, Temurin 25.0.1, RTX 3060 (driver 566.36)
+    validations:
+      required: true
