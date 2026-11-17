@@ -1,6 +1,6 @@
 plugins {
     // Tongs downloads Minecraft, runs it through Quench, checks the mod as it builds, and hot reloads it
-    id("sh.pustka.tongs") version "0.1.0-SNAPSHOT"
+    id("sh.pustka.tongs") version "0.1.0-alpha.1"
 }
 
 group = "com.example"
@@ -17,7 +17,7 @@ tongs {
 }
 
 dependencies {
-    quench("sh.pustka.quench:quench:0.1.0-SNAPSHOT")
+    quench("sh.pustka.quench:quench:0.1.0-alpha.1")
 }
 
 tasks.processResources {

@@ -44,7 +44,7 @@ The server runs from `example-mod/run/server/`. On its first run it writes `eula
 
 [`template/`](template) is a complete mod, built on its own rather than as part of this repo's build. Copy the folder to start one; its [README](template/README.md) covers building, running, IDEs, hot reload and renaming it.
 
-It gets Quench and Tongs from [maven.pustka.sh](https://maven.pustka.sh), Pustka's Maven repository: `sh.pustka.quench:quench` and the `sh.pustka.tongs` plugin, both `0.1.0-SNAPSHOT` for now, from its `snapshots` repository. So does the template's CI workflow, so it needs no secrets. A copy of the template outside this repo built, ran its mod through Quench, and hot-reloaded a change to it into the running client.
+It gets Quench and Tongs from [maven.pustka.sh](https://maven.pustka.sh), Pustka's Maven repository: `sh.pustka.quench:quench` and the `sh.pustka.tongs` plugin, both pinned to the `0.1.0-alpha.1` release, from its `releases` repository. So does the template's CI workflow, so it needs no secrets. Builds of `main` between releases are published as `0.1.0-SNAPSHOT`, to `snapshots`. A copy of the template outside this repo built, ran its mod through Quench, and hot-reloaded a change to it into the running client.
 
 Publishing to maven.pustka.sh takes a Reposilite token with write access. Give it as the Gradle properties `pustkaUsername` and `pustkaPassword`, or as a `<server>` with the id `pustka` in Maven's `~/.m2/settings.xml`:
 
