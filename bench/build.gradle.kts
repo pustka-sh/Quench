@@ -61,6 +61,14 @@ tasks.register<JavaExec>("benchmark") {
     val extraJvmArgs = providers.gradleProperty("bench.jvmArgs").map { it.trim().split(Regex("\\s+")).filter(String::isNotEmpty) }.orElse(emptyList())
     val onlineServices = providers.gradleProperty("bench.onlineServices").map { it.toBoolean() }.orElse(false)
     val cold = providers.gradleProperty("bench.cold").map { it.toBoolean() }.orElse(false)
+    // Profiles run in a new random order each round; -Pbench.seed=N repeats an order, -Pbench.order=fixed turns it off
+    val order = providers.gradleProperty("bench.order").orElse("shuffled")
+    val seed = providers.gradleProperty("bench.seed")
+    // The commit the loader and harness were built from, recorded with the results
+    val revision = providers.exec {
+        commandLine("git", "describe", "--tags", "--always", "--dirty", "--abbrev=40")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.map { it.trim().ifEmpty { "unknown" } }
     argumentProviders.add(CommandLineArgumentProvider {
         buildList {
             specs.forEach { add("--spec"); add(it) }
@@ -73,6 +81,9 @@ tasks.register<JavaExec>("benchmark") {
             extraJvmArgs.get().forEach { add("--jvm-arg"); add(it) }
             if (onlineServices.get()) add("--online-services")
             if (cold.get()) add("--cold")
+            add("--order"); add(order.get())
+            if (seed.isPresent) { add("--seed"); add(seed.get()) }
+            add("--revision"); add(revision.get())
             if (worldSeconds > 0) {
                 add("--world"); add(worldSeconds.toString())
                 add("--world-template"); add(worldTemplate.absolutePath)

@@ -74,14 +74,21 @@ This times Minecraft starting up three ways, all with no mods: vanilla, through 
 - **Client:** from process start to the title screen, the moment the loading overlay is gone.
 - **Server:** from process start to the "Done" line.
 
-Each profile gets one warm-up run, then 10 measured runs, with the profiles taking turns. Each run also records:
+Each profile gets one warm-up run, then 10 measured runs. The profiles take turns, in a new random order each round, so none always runs first or right after the same other one. Each run also records:
 - CPU time
 - the live heap (what a full GC leaves, counted by a class histogram)
 - non-heap memory
 - classes loaded
 - timestamps for each startup phase: Minecraft's `main`, the resource reload, and, on the server, `initServer`
 
-Mojang's online services are made unreachable during runs. The dev account can't sign in, so its lookups only wait on the network, which used to add anywhere from nothing to over 3 seconds per client run. With the services cut off, they all fail at once. The report goes to `bench/build/reports/bench/report.md`, and every run's raw numbers to `results.json` next to it.
+Mojang's online services are made unreachable during runs. The dev account can't sign in, so its lookups only wait on the network, which used to add anywhere from nothing to over 3 seconds per client run. With the services cut off, they all fail at once. The report goes to `bench/build/reports/bench/report.md`, and every run's raw numbers to `results.json` next to it. `results.json` also records the session's conditions, so its numbers can be published as they are:
+- the commit Quench was built from
+- the order seed
+- the machine: CPU, RAM, OS build, GPUs with driver versions, display mode and power plan
+- each profile's exact launch command
+- a SHA-256 of every jar on each profile's classpath and in its mods folder
+
+Published results, the methodology behind them and a script that runs the whole protocol are in [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks).
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -93,6 +100,8 @@ Mojang's online services are made unreachable during runs. The dev account can't
 | `-Pbench.onlineServices=true` | off | Lets the game reach Mojang's online services, so network latency is included |
 | `-Pbench.jvmArgs="-Dx=y ..."` | none | Extra JVM flags for every run, separated by spaces, for diagnostics |
 | `-Pbench.world=30` | off | Client runs go on into a singleplayer world and play it for this many seconds; see [In-game benchmark](#in-game-benchmark) |
+| `-Pbench.seed=N` | random | Seeds the order profiles take within each round, to repeat a session's order. The seed used is printed and recorded |
+| `-Pbench.order=fixed` | shuffled | Runs the profiles in the order `bench.profiles` lists them, every round |
 | `-Pbench.acceptEula=true` | off | Writes `eula=true` into the benchmark servers' folders, which accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA). Without it, server benchmarks stop and explain why |
 
 Game windows open and close during client runs, so leave the machine alone while it works.
@@ -100,6 +109,10 @@ Game windows open and close during client runs, so leave the machine alone while
 Every run is launched with exactly the command Tongs would use: `clientLaunchSpec` and `serverLaunchSpec` write it to JSON instead of running it. A small Java agent ([`bench/src/main/java/sh/pustka/quench/bench/probe`](bench/src/main/java/sh/pustka/quench/bench/probe)) records the measurements at the marker and then ends the process. It works the same way whichever loader runs the game, so comparing another loader only needs another launch profile next to [`bench/vanilla`](bench/vanilla) and [`bench/quench`](bench/quench).
 
 The [`bench/fabric`](bench/fabric) profile starts the game the way Fabric's installer sets it up for the official launcher. It uses vanilla's arguments plus the libraries and main classes from Fabric's own launcher profile for that version. Fabric Loader 0.20.1 is pinned so results stay comparable over time.
+
+Two more profiles keep the comparison fair:
+- **[`bench/fabric-optimized`](bench/fabric-optimized):** `bench/fabric` set up the way an optimizing player would set it up, with Fabric API, Sodium, Lithium and FerriteCore. They come from Modrinth, pinned to exact versions in [`bench/mods`](bench/mods/build.gradle.kts), and each file is checked against its SHA-512 before use. ModernFix has no 26.3 build. The server gets the same mods in its own `run/server/mods` folder, and Fabric skips Sodium there, since Sodium is client-only.
+- **[`bench/quench-vanilla-fade`](bench/quench-vanilla-fade):** `bench/quench` with vanilla's 2 s loading-screen fade, set with `-Dquench.loadingScreen=vanilla`. Quench fades out in 0.3 s instead, so this profile shows how much of Quench's lead to the title screen is the shorter fade.
 
 ### Startup with mods
 
@@ -115,16 +128,16 @@ The [`bench/quench-mods`](bench/quench-mods) profile is `bench/quench` with 200 
 
 That's 3,000 blocks and items, 3,000 textures, 9,000 classes and 600 Mixins, in 24 MB of jars. The same settings write the same bytes, so the mods only change when the template or the settings do, and the loader's caches stay warm between runs.
 
-[`bench/fabric-mods`](bench/fabric-mods) is `bench/fabric` with the same mods built for Fabric Loader, by `:bench:mods:generateFabricMods`. They have the same classes, assets and Mixins, but each has a `fabric.mod.json` in place of its `quench.mod.json`, and its entrypoint implements Fabric's `ModInitializer`, whose `onInitialize()` is the same. Fabric API 0.166.2 sits beside them, since Fabric mods need it for their assets and data to load, and every Fabric pack has it. Both Fabric profiles start the same pinned Fabric Loader, from [`fabric-launch.gradle.kts`](bench/fabric/fabric-launch.gradle.kts).
+[`bench/fabric-mods`](bench/fabric-mods) is `bench/fabric` with the same mods built for Fabric Loader, by `:bench:mods:generateFabricMods`. [`bench/fabric-optimized-mods`](bench/fabric-optimized-mods) adds Sodium, Lithium and FerriteCore to that, from `:bench:mods:generateOptimizedFabricMods`. They have the same classes, assets and Mixins, but each has a `fabric.mod.json` in place of its `quench.mod.json`, and its entrypoint implements Fabric's `ModInitializer`, whose `onInitialize()` is the same. Fabric API 0.166.2 sits beside them, since Fabric mods need it for their assets and data to load, and every Fabric pack has it. Every Fabric profile starts the same pinned Fabric Loader, from [`fabric-launch.gradle.kts`](bench/fabric/fabric-launch.gradle.kts).
 
-| Option, on `generateMods` and `generateFabricMods` | Default | What it is |
+| Option, on `generateMods`, `generateFabricMods` and `generateOptimizedFabricMods` | Default | What it is |
 | --- | --- | --- |
 | `-Pbench.mods=N` | 200 | How many mods |
 | `-Pbench.mods.blocks=N` | 10 | Blocks per mod |
 | `-Pbench.mods.items=N` | 5 | Items per mod |
 | `-Pbench.mods.classes=N` | 40 | Classes each mod loads as it starts |
 
-To measure another count, generate that many first, such as `./gradlew :bench:mods:generateMods :bench:mods:generateFabricMods -Pbench.mods=50`. A smaller count writes the same first mods byte for byte, so counts compare directly. Generating 200 again restores the full set.
+To measure another count, generate that many first, such as `./gradlew :bench:mods:generateMods :bench:mods:generateFabricMods :bench:mods:generateOptimizedFabricMods -Pbench.mods=50`. A smaller count writes the same first mods byte for byte, so counts compare directly. Generating 200 again restores the full set.
 
 Measured on the same machine as above, 2026-11-14, client to the title screen, medians, with all six taking turns. The 50 mods are the 200-mod set's first 50:
 

@@ -27,7 +27,11 @@ final class Report {
     private static final List<String[]> COMPARISONS = List.of(
             new String[] {"quench", "vanilla"},
             new String[] {"fabric", "vanilla"},
-            new String[] {"quench", "fabric"});
+            new String[] {"quench", "fabric"},
+            new String[] {"quench", "fabric-optimized"},
+            new String[] {"quench-vanilla-fade", "fabric"},
+            new String[] {"quench-mods", "fabric-mods"},
+            new String[] {"quench-mods", "fabric-optimized-mods"});
 
     private record Metric(String key, String label, DoubleFunction<String> format) {
     }
@@ -73,9 +77,9 @@ final class Report {
     }
 
     static void write(Path out, String minecraft, int warmup, int runs, boolean onlineServices, boolean cold, int worldSeconds,
-                      Map<String, LaunchSpec> profiles, List<Run> results) throws IOException {
+                      Map<String, LaunchSpec> profiles, List<Run> results, JsonObject session) throws IOException {
         if (worldSeconds > 0) {
-            writeWorld(out, minecraft, warmup, runs, cold, worldSeconds, profiles, results);
+            writeWorld(out, minecraft, warmup, runs, cold, worldSeconds, profiles, results, session);
             return;
         }
         String javaVersion = javaVersion(results);
@@ -125,7 +129,7 @@ final class Report {
                     profile, median / 1000, median < TITLE_SCREEN_TARGET_MS ? "under" : "OVER"));
         }
 
-        finish(out, minecraft, javaVersion, results, md);
+        finish(out, minecraft, javaVersion, results, md, session);
     }
 
     /**
@@ -133,7 +137,7 @@ final class Report {
      * be compared with, and the failures.
      */
     private static void writeWorld(Path out, String minecraft, int warmup, int runs, boolean cold, int worldSeconds,
-                                   Map<String, LaunchSpec> profiles, List<Run> results) throws IOException {
+                                   Map<String, LaunchSpec> profiles, List<Run> results, JsonObject session) throws IOException {
         String javaVersion = javaVersion(results);
         StringBuilder md = new StringBuilder();
         md.append("# Quench in-game benchmark\n\n");
@@ -180,11 +184,12 @@ final class Report {
                         .append(String.format(Locale.ROOT, "%+.1f%%", (value - base) / base * 100)).append(" |\n");
             }
         }
-        finish(out, minecraft, javaVersion, results, md);
+        finish(out, minecraft, javaVersion, results, md, session);
     }
 
     /** Lists the failed runs, then writes report.md and results.json and prints the report. */
-    private static void finish(Path out, String minecraft, String javaVersion, List<Run> results, StringBuilder md) throws IOException {
+    private static void finish(Path out, String minecraft, String javaVersion, List<Run> results, StringBuilder md, JsonObject session)
+            throws IOException {
         List<Run> failures = results.stream().filter(r -> !r.succeeded()).toList();
         if (!failures.isEmpty()) {
             md.append("\n## Failed runs\n\n");
@@ -192,7 +197,7 @@ final class Report {
         }
 
         Files.writeString(out.resolve("report.md"), md.toString(), StandardCharsets.UTF_8);
-        Files.writeString(out.resolve("results.json"), json(minecraft, javaVersion, results), StandardCharsets.UTF_8);
+        Files.writeString(out.resolve("results.json"), json(minecraft, javaVersion, results, session), StandardCharsets.UTF_8);
         System.out.println();
         System.out.print(md);
     }
@@ -300,17 +305,20 @@ final class Report {
         return Double.isNaN(value) ? "n/a" : metric.format().apply(value);
     }
 
-    private static String json(String minecraft, String javaVersion, List<Run> results) {
+    private static String json(String minecraft, String javaVersion, List<Run> results, JsonObject session) {
         JsonObject root = new JsonObject();
         root.addProperty("minecraft", minecraft);
         root.addProperty("java", javaVersion);
         root.addProperty("machine", Machine.describe());
+        root.add("session", session);
         JsonArray runs = new JsonArray();
         for (Run run : results) {
             JsonObject entry = new JsonObject();
             entry.addProperty("profile", run.profile());
             entry.addProperty("side", run.side());
             entry.addProperty("run", run.index());
+            entry.addProperty("sequence", run.sequence());
+            entry.addProperty("startedAt", run.startedAt());
             if (run.succeeded()) {
                 entry.add("values", run.values());
             } else {
@@ -320,6 +328,11 @@ final class Report {
         }
         root.add("runs", runs);
         return new GsonBuilder().setPrettyPrinting().create().toJson(root);
+    }
+
+    /** The one-line machine description reports start with. */
+    static String machineSummary() {
+        return Machine.describe();
     }
 
     /** Enough about the machine to compare reports from different runs. */

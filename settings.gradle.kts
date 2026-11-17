@@ -16,3 +16,5 @@ include("example-mod")
 include("bench", "bench:vanilla", "bench:quench", "bench:fabric")
 // A set of generated mods for timing startup with many mods, and the profiles that load them
 include("bench:mods", "bench:quench-mods", "bench:fabric-mods")
+// Fabric as an optimizing player sets it up, and Quench with vanilla's loading-screen fade, for fair comparisons
+include("bench:fabric-optimized", "bench:fabric-optimized-mods", "bench:quench-vanilla-fade")

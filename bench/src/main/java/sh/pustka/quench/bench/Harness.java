@@ -8,12 +8,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -30,9 +33,14 @@ import com.google.gson.JsonParser;
  * <p>With {@code --world <seconds>}, client runs go on into a singleplayer world instead and play
  * it for that long: see {@link #worldSpec}.
  *
+ * <p>Measured runs go in rounds of one run per profile. Within each round the profiles go in a
+ * random order from {@code --seed}, so no profile always runs right after another one or first in
+ * a round; {@code --order fixed} keeps them in the order given.
+ *
  * <p>Usage: {@code Harness --spec <name>=<file> [--spec ...] --probe <jar> --out <dir>
  * [--runs 10] [--warmup 1] [--timeout 300] [--minecraft <version>] [--accept-eula] [--histograms] [--jvm-arg <arg>]...
- * [--online-services] [--cold] [--world <seconds> --world-template <dir> --world-cache <dir>]}
+ * [--online-services] [--cold] [--world <seconds> --world-template <dir> --world-cache <dir>]
+ * [--order shuffled|fixed] [--seed <number>] [--revision <text>]}
  */
 public final class Harness {
     private static final String TITLE_SCREEN = "net.minecraft.client.gui.screens.TitleScreen";
@@ -80,6 +88,8 @@ public final class Harness {
     private final List<String> extraJvmArgs;
     private final boolean cold;
     private final int worldSeconds;
+    /** How many runs this session has launched, warm-ups included. */
+    private int launched;
 
     private Harness(Map<String, LaunchSpec> profiles, Path probe, Path runsDirectory, Duration timeout, boolean histograms,
                     List<String> extraJvmArgs, boolean cold, int worldSeconds) {
@@ -109,6 +119,9 @@ public final class Harness {
         int worldSeconds = 0;
         Path worldTemplate = null;
         Path worldCache = null;
+        boolean shuffled = true;
+        long seed = new Random().nextLong();
+        String revision = "unknown";
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--spec" -> {
@@ -129,6 +142,13 @@ public final class Harness {
                 case "--world" -> worldSeconds = Integer.parseInt(args[++i]);
                 case "--world-template" -> worldTemplate = Path.of(args[++i]);
                 case "--world-cache" -> worldCache = Path.of(args[++i]);
+                case "--order" -> shuffled = switch (args[++i]) {
+                    case "shuffled" -> true;
+                    case "fixed" -> false;
+                    default -> throw new IllegalArgumentException("--order is shuffled or fixed, not " + args[i]);
+                };
+                case "--seed" -> seed = Long.parseLong(args[++i]);
+                case "--revision" -> revision = args[++i];
                 default -> throw new IllegalArgumentException("Unknown option " + args[i]);
             }
         }
@@ -177,24 +197,52 @@ public final class Harness {
             }
         }
 
-        System.out.printf("Benchmarking %s: %d warm-up and %d measured runs each, %s%s%n", String.join(", ", profiles.keySet()), warmup, runs,
+        System.out.printf("Benchmarking %s: %d warm-up and %d measured runs each, %s%s, %s%n", String.join(", ", profiles.keySet()), warmup, runs,
                 cold ? "cold (loader caches deleted before every run)" : "warm (loader caches kept)",
-                worldSeconds > 0 ? ", playing " + worldSeconds + " s in the world" : "");
+                worldSeconds > 0 ? ", playing " + worldSeconds + " s in the world" : "",
+                shuffled ? "profiles in a random order each round (seed " + seed + ")" : "profiles in a fixed order");
+        // Everything a reader of results.json needs to know about the conditions, recorded before any run
+        JsonObject session = new JsonObject();
+        session.addProperty("startedAt", Instant.now().toString());
+        session.addProperty("revision", revision);
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("runs", runs);
+        options.put("warmup", warmup);
+        options.put("timeoutSeconds", timeoutSeconds);
+        options.put("cold", cold);
+        options.put("worldSeconds", worldSeconds);
+        options.put("onlineServices", onlineServices);
+        options.put("order", shuffled ? "shuffled" : "fixed");
+        options.put("seed", seed);
+        options.put("extraJvmArgs", extraJvmArgs);
+        session.add("options", Environment.options(options));
+        session.add("machine", Environment.machine());
+        JsonObject launchedProfiles = new JsonObject();
+        profiles.forEach((name, spec) -> launchedProfiles.add(name, Environment.profile(spec)));
+        session.add("profiles", launchedProfiles);
+
         // Warm-up runs fill the OS file cache and create the server worlds; they aren't measured
         for (int i = 1; i <= warmup; i++) {
             for (String profile : profiles.keySet()) {
                 harness.run(profile, -i);
             }
         }
-        // Profiles take turns, so anything that drifts during the benchmark affects them all alike
+        // Profiles take turns, so anything that drifts during the benchmark affects them all alike,
+        // in a new random order each round, so none always follows another
+        Random order = new Random(seed);
         List<Run> results = new ArrayList<>();
         for (int i = 1; i <= runs; i++) {
-            for (String profile : profiles.keySet()) {
+            List<String> round = new ArrayList<>(profiles.keySet());
+            if (shuffled) {
+                Collections.shuffle(round, order);
+            }
+            for (String profile : round) {
                 results.add(harness.run(profile, i));
             }
         }
+        session.addProperty("finishedAt", Instant.now().toString());
 
-        Report.write(out, minecraft, warmup, runs, onlineServices, cold, worldSeconds, profiles, results);
+        Report.write(out, minecraft, warmup, runs, onlineServices, cold, worldSeconds, profiles, results, session);
         System.out.println("Report: " + out.resolve("report.md"));
     }
 
@@ -403,6 +451,8 @@ public final class Harness {
         Path result = runsDirectory.resolve(label + ".json");
         Path log = runsDirectory.resolve(label + ".log");
         Files.deleteIfExists(result);
+        int sequence = ++launched;
+        String startedAt = Instant.now().toString();
         if (cold) {
             for (String cache : LOADER_CACHES) {
                 deleteTree(Path.of(spec.workingDir()).resolve(cache));
@@ -458,7 +508,7 @@ public final class Harness {
             }
         }
 
-        Run run = new Run(profile, spec.side(), index, failure == null ? values : null, failure);
+        Run run = new Run(profile, spec.side(), index, sequence, startedAt, failure == null ? values : null, failure);
         if (failure != null) {
             System.out.printf("  %-16s %s%n", label, "FAILED: " + failure);
         } else if (worldSeconds > 0) {
