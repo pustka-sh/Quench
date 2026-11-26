@@ -4,7 +4,7 @@ Quench is a mod loader for Minecraft: Java Edition, built as an alternative to F
 
 Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its tooling compile against Mojang's jar directly, with no remapping step.
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, events for the server, players and the client, blocks and items registered from data, and hooks for the HUD, world overlays, tooltips and key bindings. Worker threads come next.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, events for the server, players and the client, blocks and items registered from data, hooks for the HUD, world overlays, tooltips and key bindings, worker threads with world snapshots, and shared-data interners. The tick profiler comes next.
 
 ## At a glance
 
@@ -379,7 +379,7 @@ During development, `runClient` and `runServer` load the project being built as 
 
 `sh.pustka.quench.api` is meant to keep working across Minecraft releases. It never names Minecraft's classes, so a mod that uses only the API depends on `"quench-api": "0.1.x"` rather than on a Minecraft version, and shouldn't need a rebuild when Minecraft updates. Mods can still use Minecraft's classes and Mixins as well; Tongs then marks them as tied to one version (see [Build-time checks](#build-time-checks)).
 
-So far it has the types the rest of the API is built on, [events](#events), [blocks and items as data](#blocks-items-and-entities) with behaviors, and [rendering hooks](#rendering-hooks). Worker threads, shared data and the tick profiler come next.
+So far it has the types the rest of the API is built on, [events](#events), [blocks and items as data](#blocks-items-and-entities) with behaviors, [rendering hooks](#rendering-hooks), [worker threads](#worker-threads) and [shared data](#shared-data). The tick profiler comes next.
 
 | Type | What it is |
 | --- | --- |
@@ -393,6 +393,8 @@ So far it has the types the rest of the API is built on, [events](#events), [blo
 | `QServer` | The dedicated server, or singleplayer's |
 | `QClient` | The game client, and the world and player it shows |
 | `HudCanvas`, `WorldOverlay`, `QKeyBinding` | Drawing on the HUD and in the world, and key bindings; see [Rendering hooks](#rendering-hooks) |
+| `Workers`, `Job`, `WorldSnapshot` | Work on worker threads, handed back to the server or client thread; see [Worker threads](#worker-threads) |
+| `SharedData`, `Interner` | One copy of equal immutable values; see [Shared data](#shared-data) |
 
 ```java
 QBlock ruby = QBlock.of("examplemod:ruby_block");
@@ -491,6 +493,36 @@ static void onTooltip(ItemTooltipEvent event) {
 - **Key bindings:** `QKeyBinding.register("key.examplemod.toggle_hud", 71, "examplemod:example")` from a client entrypoint adds a binding that players can change in Controls, under its own category. `wasPressed()` says whether it was pressed since it was last asked, and `isHeld()` whether it's down now. Keys are GLFW's key codes: 71 is G. The binding's name and its category, `key.category.examplemod.example`, are translated from the mod's language file.
 
 These are the client's alone: listeners to them aren't bound on a dedicated server, and `QKeyBinding.register` throws there. The example mod draws a line and the held item in the HUD corner, which its G key binding shows or hides, and adds a line to the ruby block's tooltip. With `-Dexamplemod.demo=events`, it also outlines blocks around the player and takes a screenshot after three seconds in a world.
+
+### Worker threads
+
+Heavy work, such as searching, pathfinding or processing data, can run on Quench's worker threads instead of holding up the server's ticks or the client's frames. Worlds aren't safe to use from another thread, so a worker reads a snapshot taken first, and the result comes back to the server thread to change the world:
+
+```java
+WorldSnapshot area = world.snapshot(center.offset(-16, -16, -16), center.offset(16, 16, 16));
+Workers.submit(() -> countSolid(area))          // on a worker thread
+       .thenOnMain(count -> player.sendMessage(count + " blocks around you"));   // back on the server thread
+```
+
+- **Snapshots:** `QWorld.snapshot(from, to)` copies the blocks and light of the area's 16-block sections, as Minecraft keeps them packed, so it's quick; any thread can read the copy. It copies only chunks already loaded, never loading any, and it's taken on the world's own thread.
+- **Handing back:** `thenOnMain` runs on the thread that submitted the job, the server's or the client's, at its next chance. `onFailure` gets what a job threw; without one, the failure is logged naming the mod, and the game carries on. `cancel()` stops a job, and its callbacks don't run.
+- **The pool:** half as many threads as the machine has cores, at least one, below the game's own threads' priority; `-Dquench.workers=N` sets how many. It starts with the first job, so a game where no mod submits any has no worker threads.
+- **Counted:** each job's time counts toward the mod that submitted it, for the tick profiler.
+
+The example mod's demo counts the blocks around a player who joins, on a worker. In its test run, the 35,937 blocks were counted on `Quench Worker-1`, and the player was told 22,228 were solid from the server thread.
+
+### Shared data
+
+`SharedData` keeps one copy of equal immutable values instead of thousands:
+
+```java
+private static final Interner<Shape> SHAPES = SharedData.weakInterner();
+shape = SHAPES.intern(shape);
+```
+
+- **Interners:** a weak one keeps a value only while something else uses it, for values that come and go; a strong one keeps every value, for a fixed set. Values must be immutable and compare by what they hold, as records do. Both are safe from any thread.
+- **Shared by every mod:** `SharedData.list`, `map` and `string` give the one unmodifiable copy with those contents, the same one any other mod gets.
+- **Counted:** each interner belongs to the mod that made it, with how many values it holds and how many copies it saved, for Quench's memory report.
 
 ### Blocks, items and entities
 

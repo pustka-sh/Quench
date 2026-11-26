@@ -5,6 +5,7 @@ import java.util.List;
 import sh.pustka.quench.api.QId;
 import sh.pustka.quench.api.block.QBlockState;
 import sh.pustka.quench.api.entity.QPlayer;
+import sh.pustka.quench.impl.adapter.SnapshotAdapter;
 import sh.pustka.quench.impl.adapter.WorldAdapter;
 
 /**
@@ -57,5 +58,16 @@ public interface QWorld {
     /** The players in this dimension, as a live list Minecraft keeps; don't change it. */
     default List<? extends QPlayer> players() {
         return WorldAdapter.players(this);
+    }
+
+    /**
+     * A copy of the blocks and light from one corner to the other, inclusive, for reading on another
+     * thread, such as a worker's. Only chunks already loaded are copied; it never loads any. Take it on
+     * the world's own thread.
+     *
+     * @throws IllegalStateException on another thread
+     */
+    default WorldSnapshot snapshot(QPos from, QPos to) {
+        return SnapshotAdapter.take(this, from, to);
     }
 }

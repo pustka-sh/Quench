@@ -27,9 +27,12 @@ import sh.pustka.quench.api.event.server.ServerTickEvent;
 import sh.pustka.quench.api.event.server.WorldTickEvent;
 import sh.pustka.quench.api.item.QItem;
 import sh.pustka.quench.api.item.QItemStack;
+import sh.pustka.quench.api.entity.QPlayer;
+import sh.pustka.quench.api.work.Workers;
 import sh.pustka.quench.api.world.QDirection;
 import sh.pustka.quench.api.world.QPos;
 import sh.pustka.quench.api.world.QServerWorld;
+import sh.pustka.quench.api.world.WorldSnapshot;
 
 /**
  * Example Mod's event listeners. Tongs finds the {@code @Listen} methods as the mod builds and lists
@@ -91,6 +94,7 @@ public final class ExampleListeners {
                     event.player().mainHandItem().isEmpty() ? "by hand" : "holding " + event.player().mainHandItem().item().id(),
                     event.player().breakBlock(ruby) ? "broken" : "refused, and it's still " + world.blockState(ruby).block().id());
             DemoActions.useLamp(event.player(), world);
+            countBlocksOnAWorker(event.player(), world);
         }
     }
 
@@ -178,6 +182,33 @@ public final class ExampleListeners {
     @Listen
     static void onClientWorldLeave(ClientWorldLeaveEvent event) {
         ExampleMod.LOGGER.info("The client left {}", event.world().dimension());
+    }
+
+    /**
+     * Counts the blocks around the player on one of Quench's worker threads, from a snapshot taken
+     * here on the server thread, then tells the player back on the server thread.
+     */
+    private static void countBlocksOnAWorker(QPlayer player, QServerWorld world) {
+        QPos center = player.blockPos();
+        WorldSnapshot area = world.snapshot(center.offset(-16, -16, -16), center.offset(16, 16, 16));
+        Workers.submit(() -> {
+            int solid = 0;
+            int daylit = 0;
+            for (int x = center.x() - 16; x <= center.x() + 16; x++) {
+                for (int y = center.y() - 16; y <= center.y() + 16; y++) {
+                    for (int z = center.z() - 16; z <= center.z() + 16; z++) {
+                        solid += area.blockState(x, y, z).isAir() ? 0 : 1;
+                        daylit += area.skyLight(x, y, z) == 15 ? 1 : 0;
+                    }
+                }
+            }
+            ExampleMod.LOGGER.info("Demo: counted 35,937 blocks on {}", Thread.currentThread().getName());
+            return new int[] {solid, daylit};
+        }).thenOnMain(counts -> {
+            ExampleMod.LOGGER.info("Demo: back on {}: {} solid blocks around {}, and {} in full daylight", Thread.currentThread().getName(),
+                    counts[0], player.name(), counts[1]);
+            player.sendMessage("Example Mod's worker counted " + counts[0] + " blocks around you");
+        });
     }
 
     private static int count(Iterable<?> things) {
