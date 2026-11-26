@@ -41,6 +41,7 @@ final class ApiInjections {
         interfaces.put("net.minecraft.world.entity.LivingEntity", "sh.pustka.quench.api.entity.QLivingEntity");
         interfaces.put("net.minecraft.world.entity.player.Player", "sh.pustka.quench.api.entity.QPlayer");
         interfaces.put("net.minecraft.server.MinecraftServer", "sh.pustka.quench.api.server.QServer");
+        interfaces.put("net.minecraft.client.Minecraft", "sh.pustka.quench.api.client.QClient");
         INTERFACES = Map.copyOf(interfaces);
     }
 

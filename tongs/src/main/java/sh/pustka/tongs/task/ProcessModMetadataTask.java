@@ -154,6 +154,10 @@ public abstract class ProcessModMetadataTask extends DefaultTask {
                     kind.getValue().getAsJsonArray().size() == 1 ? "entrypoint" : "entrypoints",
                     String.join(", ", strings(kind.getValue().getAsJsonArray())));
         }
+        int listeners = result.has("listeners") ? result.get("listeners").getAsInt() : 0;
+        if (listeners > 0) {
+            getLogger().lifecycle("Tongs: indexed {} event {} in quench.mod.json", listeners, listeners == 1 ? "listener" : "listeners");
+        }
         if (result.has("versionLocked")) {
             getLogger().lifecycle("Tongs: this mod is tied to Minecraft {}, since {}; a mod that uses only sh.pustka.quench.api isn't",
                     getMinecraftVersion().get(), result.get("versionLocked").getAsString());

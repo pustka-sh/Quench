@@ -4,7 +4,9 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
+import sh.pustka.quench.api.server.QServer;
 import sh.pustka.quench.impl.Mods;
+import sh.pustka.quench.impl.adapter.ServerAdapter;
 
 /** What Quench knows about the game it runs: its versions, its side, its folders and the mods loaded. */
 public final class Quench {
@@ -31,6 +33,15 @@ public final class Quench {
     /** The client, or a dedicated server. */
     public static Side side() {
         return Mods.side();
+    }
+
+    /**
+     * The server running now: a dedicated server from as it starts loading its worlds, or
+     * singleplayer's while a world is open. Empty before that, after it stops, and on a client
+     * playing on someone else's server.
+     */
+    public static Optional<QServer> server() {
+        return Optional.ofNullable(ServerAdapter.running());
     }
 
     /** Every mod loaded, in the order they load: a mod's dependencies before it. */

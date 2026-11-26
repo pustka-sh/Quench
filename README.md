@@ -4,7 +4,7 @@ Quench is a mod loader for Minecraft: Java Edition, built as an alternative to F
 
 Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its tooling compile against Mojang's jar directly, with no remapping step.
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has its first part: types for ids, blocks, items, positions, worlds, entities and servers. Events and registration come next.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, and events for the server, players and the client. Registration comes next.
 
 ## At a glance
 
@@ -303,7 +303,8 @@ While the game runs from `runClient`, `runServer` or an IDE run configuration, `
   - **The collector:** its enhanced redefinition works only with G1 or Serial, so dev runs of the client use G1 instead of the ZGC Mojang's arguments ask for. Players' games are unaffected.
   - **Without it:** `enhancedHotReload = false` runs the toolchain's JVM, and a change it can't take swaps nothing and says what it would need, such as "adds the method lambda$crashIfAsked$0, a lambda's body".
 - **Assets and data:** a changed asset reloads the client's resources, as F3+T does; changed data reloads the server's data packs, as `/reload` does, on a dedicated server or a singleplayer world's.
-- **What it can't do:** `quench.mod.json` and Mixin configs are read only as the game starts, so a change to either says to restart. A deleted class stays loaded until then too. Content registered straight into vanilla's registries can't be registered again once they've frozen; re-running registrations and event bindings after a swap waits for Quench's own events and registration API.
+- **Event listeners:** a changed listener runs its new code once swapped. When `quench.mod.json` changes only in its listeners, as Tongs' index does when one is added or removed, every listener is bound again; see [Events](#events).
+- **What it can't do:** the rest of `quench.mod.json`, and Mixin configs, are read only as the game starts, so a change to them says to restart. A deleted class stays loaded until then too. Content registered straight into vanilla's registries can't be registered again once they've frozen.
 - **The IDE's own HotSwap:** IntelliJ's debugger, or VS Code's, can swap classes too. Quench sees those swaps and gives them its patches and Mixins, as when the class was defined. Only `reload` re-applies a changed Mixin, since the debugger can't swap a Mixin class.
 - **In the IDEs:** `genIntellijRuns` writes a "Hot Reload" Gradle configuration that runs `reload --continuous`, and `genVsCodeRuns` adds a background task that does.
 
@@ -378,18 +379,19 @@ During development, `runClient` and `runServer` load the project being built as 
 
 `sh.pustka.quench.api` is meant to keep working across Minecraft releases. It never names Minecraft's classes, so a mod that uses only the API depends on `"quench-api": "0.1.x"` rather than on a Minecraft version, and shouldn't need a rebuild when Minecraft updates. Mods can still use Minecraft's classes and Mixins as well; Tongs then marks them as tied to one version (see [Build-time checks](#build-time-checks)).
 
-This first part has the types the rest of the API is built on. Events, registration, worker threads and rendering hooks come next.
+So far it has the types the rest of the API is built on, and [events](#events). Registration, worker threads and rendering hooks come next.
 
 | Type | What it is |
 | --- | --- |
-| `Quench` | Quench's and Minecraft's versions, the side, the loaded mods, and the game and `config` folders |
+| `Quench` | Quench's and Minecraft's versions, the side, the running server, the loaded mods, and the game and `config` folders |
 | `QId`, `QTag` | Ids such as `minecraft:stone`, and block and item tags such as `minecraft:logs` |
 | `QBlock`, `QBlockState`, `QProperty` | Kinds of block, blocks as placed, and the properties their states vary by |
 | `QItem`, `QItemStack` | Kinds of item, and stacks of them |
 | `QPos`, `QMutablePos`, `QDirection` | Block positions, and the six directions |
 | `QWorld`, `QServerWorld` | A dimension as the client or the server sees it; the server's can be changed |
-| `QEntity`, `QLivingEntity`, `QPlayer` | Entities, ones with health, and players |
+| `QEntity`, `QLivingEntity`, `QPlayer`, `QHand` | Entities, ones with health, players, and their hands |
 | `QServer` | The dedicated server, or singleplayer's |
+| `QClient` | The game client, and the world and player it shows |
 
 ```java
 QBlock ruby = QBlock.of("examplemod:ruby_block");
@@ -403,8 +405,57 @@ lamp.cycle(lit).get(lit); // true
   - Exhaustion has no getter in 26.3, so the adapter reads the field itself.
   - `facing` and other properties whose values are Minecraft's own types show those values by name, such as `"north"`.
 - **Checked against Minecraft:** a test reads 26.3's jar for any of the vanilla classes' methods with an API method's exact name and descriptor, since vanilla's would run instead. It finds 12, such as `BlockState.isAir()` and `ItemStack.count()`, and each does what the API documents. Another test checks that the API's classes name nothing of Minecraft's.
+- **Every patch, checked too:** `RealGamePatchesTest` runs each of Quench's patches on 26.3's jar and fails for any whose code it doesn't find. On a new Minecraft version, it lists every patch to update, where the game itself only logs a warning.
 - **When:** blocks, items and their properties can be looked up from the `main` entrypoint on. Item stacks can't be made until just after it, since Minecraft gives items their details as its registries freeze.
 - **Threads:** use worlds, entities and players from their own thread: the server thread on the server, the main thread on the client. On the server, reading a block in a chunk that isn't loaded loads it first, as in vanilla.
+
+### Events
+
+A listener is a static method marked `@Listen`, with one parameter: the event it listens to.
+
+```java
+public final class ExampleListeners {
+    @Listen(priority = Priority.EARLY)
+    static void onBlockBreak(BlockBreakEvent event) {
+        if (event.state().is(rubyBlock) && event.player().mainHandItem().isEmpty()) {
+            event.cancel();
+        }
+    }
+
+    @Listen
+    static void onTick(ServerTickEvent.End event) {
+        ticks++;
+    }
+}
+```
+
+| Event | When |
+| --- | --- |
+| `ServerStartingEvent`, `ServerStartedEvent` | A server starts loading its worlds; they're loaded and its first tick is next |
+| `ServerStoppingEvent`, `ServerStoppedEvent` | A server starts stopping; its worlds are saved and closed |
+| `ServerTickEvent.Start`, `.End` | Around each server tick |
+| `WorldTickEvent.Start`, `.End` | Around each dimension's tick, inside the server's |
+| `PlayerJoinEvent`, `PlayerLeaveEvent` | A player is in the world; a player is about to be saved and removed |
+| `BlockBreakEvent` | A player is about to break a block, once vanilla has checked they may. Cancellable |
+| `BlockBrokenEvent` | A player broke a block: it's gone, and its drops come next |
+| `BlockUseEvent`, `ItemUseEvent` | A player right-clicks a block, or uses an item in the air. Cancellable |
+| `EntityDeathEvent` | A mob, animal or player dies, before its loot drops |
+| `ClientTickEvent.Start`, `.End` | Around each client tick, in menus too |
+| `ClientWorldJoinEvent`, `ClientWorldLeaveEvent` | The client gets a world or is done with one, including moving between dimensions |
+
+Server events fire on singleplayer's built-in server too. Client events only fire on the client: their listeners aren't even loaded on a dedicated server.
+
+- **Found as the mod builds:** Tongs lists every `@Listen` method in the built `quench.mod.json`, so Quench never looks through a mod's classes; see [Build-time checks](#build-time-checks). At startup, Quench binds each one with `LambdaMetafactory`, so calling it is a direct call to the method. Listeners can be private.
+- **Order:** by `priority`, from `EARLIEST` to `LATEST`, then in mod load order.
+- **Cancelling:** a listener can cancel an event that allows it. Later listeners are then skipped, unless they set `receiveCancelled = true`. A cancelled block break leaves the block, and the player's client is told it's still there.
+- **Nothing allocated:** each thread reuses its event objects, so firing one allocates nothing. Don't keep an event once the listener returns: copy what you need out of it.
+- **Nobody listening:** an event with no listeners has no dispatcher, so its hook in vanilla's code is a field read and a branch.
+- **Crashes:** a listener that throws is named in the crash, as `Example Mod (examplemod) crashed in its listener com.example.ExampleListeners.onTick for End`, and the crash report blames its mod.
+- **Hot reload:** a changed listener runs its new code once swapped. Adding or removing one, or changing its event or priority, changes the built `quench.mod.json`; `reload` then binds every listener again, without a restart.
+
+The spec's event dispatch metric is 1M dispatches to 10 listeners with no allocation. `EventDispatchTest` binds 10 listeners as the game does and fires the server tick hook 1M times: 34.6 ns per dispatch, about 3.5 ns per listener, and 0 bytes allocated.
+
+The example mod listens to most of these. With `-Dexamplemod.demo=events`, a player joining breaks the block under them, then tries to break a ruby block by hand, which its listener cancels.
 
 ### Blocks, items and entities
 
@@ -484,12 +535,16 @@ Tongs' `processModMetadata` task checks a mod as it builds, so mistakes show up 
   - **Injectors:** the `method` of each `@Inject`, `@Redirect`, `@ModifyArg`, `@ModifyArgs`, `@ModifyVariable` and `@ModifyConstant`, and MixinExtras' injectors, must name a method a target declares, by name or name and descriptor. Wildcards and regular expressions aren't checked. With `require = 0`, a miss is only a warning.
   - **The Mixin package:** Mixin refuses to load any other class whose name starts with a config's package, so such a class is an error. A Mixin's own nested classes are fine.
   - **Unlisted Mixins:** a class with `@Mixin` that no config lists is a warning, since it's never applied.
+- **Listeners:** every method marked `@Listen` is listed, with its event and priority, in place of whatever `quench.mod.json` had under `listeners`. Quench binds exactly these.
+  - **Checked:** a listener must be static and take one parameter, one of Quench's events, and return nothing; anything else is an error. Asking for cancelled events of an event that can't be cancelled is a warning.
+  - **Client events:** a mod whose `environment` is `server` gets no listeners for client events, with a warning.
+  - **Listed classes:** `quench.mod.json` may still name listener classes, as the spec's example does. Each must exist, and one with no `@Listen` methods is a warning.
 - **Tied to a Minecraft version:** a mod with Mixins, or with a class that uses any of Minecraft's or Mojang's classes, gets `"versionLocked": "26.3"`, the version it built against. The build says why, such as `com.example.ExampleMod uses net.minecraft.core.Registry`.
   - **What counts:** the classes a class file names anywhere: those it uses, and those in its descriptors, generic signatures and annotations. A string that only looks like a class name doesn't count.
   - **Running on another version:** Quench still loads such a mod, and logs a warning naming it, since it may break there.
   - **Only the API:** a mod that uses nothing but `sh.pustka.quench.api` and the JDK gets no `versionLocked`. Tongs also drops one written by hand.
 
-The checked `quench.mod.json` is written to `build/tongs/mod/` and takes the place of the one in the resources, in the jar and in `runClient` and `runServer`. Quench reads only that file to find a mod's entrypoints, never the mod's classes. That's the entrypoint half of the spec's build-time index; the listener half comes with events.
+The checked `quench.mod.json` is written to `build/tongs/mod/` and takes the place of the one in the resources, in the jar and in `runClient` and `runServer`. Quench reads only that file to find a mod's entrypoints and listeners, never the mod's classes: that's the spec's build-time index.
 
 The checks run in a worker process on the mod's own Java, 25 for Minecraft 26.x, which Quench's classes and the JDK's Class-File API need. Gradle keeps that process for later builds.
 
@@ -558,7 +613,9 @@ On the client, a window opens as the game exits. It shows the verdict, with butt
 
 The example mod crashes on purpose to try this out: `-Dexamplemod.crash=init` in its main entrypoint, `title` in its title screen Mixin, or `server` in its dedicated server Mixin.
 
-Not done yet: restarting the game without the mod, since the launcher starts it, and counting recent event listeners, since Quench has no events yet.
+A listener that throws, or one Quench can't bind, is strong evidence too: Quench names the mod and the listener, as it does for an entrypoint.
+
+Not done yet: restarting the game without the mod, since the launcher starts it, and blaming a listener that ran just before a crash in vanilla code.
 
 ## Memory
 
@@ -780,7 +837,8 @@ With both caches, the shaders are again the last part of the reload to be ready,
 | `-Dquench.shaderCache.verify=true` | Compiles every pipeline both ways and logs whether they match |
 
 Today Quench makes these changes:
-- It makes 14 of Minecraft's classes, such as `BlockState` and `ServerLevel`, implement Quench's API types. That's all it does to them.
+- It makes 15 of Minecraft's classes, such as `BlockState` and `ServerLevel`, implement Quench's API types. That's all it does to them.
+- It fires Quench's events from the server's lifecycle and ticks, worlds' ticks, players joining and leaving, block breaking and use, item use, deaths, the client's ticks and its changes of world.
 - It registers its own content and runs `main` entrypoints just before the built-in registries freeze.
 - It runs the side's entrypoints after Minecraft's bootstrap.
 - It converts each chunk as it loads, for Anneal's block placeholders.

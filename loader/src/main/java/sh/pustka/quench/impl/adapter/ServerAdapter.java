@@ -11,6 +11,7 @@ import sh.pustka.quench.api.QId;
 import sh.pustka.quench.api.entity.QPlayer;
 import sh.pustka.quench.api.server.QServer;
 import sh.pustka.quench.api.world.QServerWorld;
+import sh.pustka.quench.impl.event.ServerHooks;
 
 /** Servers are Minecraft's {@code MinecraftServer}s: the dedicated server, or the client's integrated one. */
 public final class ServerAdapter {
@@ -23,6 +24,11 @@ public final class ServerAdapter {
 
     static QServer api(MinecraftServer server) {
         return (QServer) (Object) server;
+    }
+
+    /** The server running now, as Quench's patches saw it start and stop, or null. */
+    public static QServer running() {
+        return api(ServerHooks.running());
     }
 
     @SuppressWarnings("unchecked")

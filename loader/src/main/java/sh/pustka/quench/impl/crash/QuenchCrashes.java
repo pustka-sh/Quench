@@ -159,7 +159,7 @@ public final class QuenchCrashes {
             lines.add(switch (found.kind()) {
                 case CODE -> who + "'s code: " + found.where();
                 case MIXIN_HANDLER -> who + "'s Mixin, injected into " + found.where();
-                case ENTRYPOINT -> found.where();
+                case ENTRYPOINT, LISTENER -> found.where();
                 case MIXIN_TARGET -> who + " changed " + found.where();
             });
         }

@@ -57,6 +57,8 @@ final class GamePatches {
     /** The client also runs an integrated server for singleplayer, so it gets the server's patches too. */
     static List<ClassPatch> client() {
         List<ClassPatch> patches = new ArrayList<>(ApiInjections.patches());
+        // Before Anneal's: code each adds at a method's start goes first, so the backup runs before listeners
+        patches.addAll(EventPatches.client());
         patches.addAll(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
         patches.addAll(crashReports());
         patches.add(crashWindow());
@@ -540,6 +542,7 @@ final class GamePatches {
 
     static List<ClassPatch> server() {
         List<ClassPatch> patches = new ArrayList<>(ApiInjections.patches());
+        patches.addAll(EventPatches.server());
         patches.addAll(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
         patches.addAll(crashReports());
         patches.addAll(anneal());
@@ -1077,7 +1080,7 @@ final class GamePatches {
     }
 
     /** Adds code at the start of a method and leaves the rest as it is. */
-    private static CodeTransform atStart(Consumer<CodeBuilder> start) {
+    static CodeTransform atStart(Consumer<CodeBuilder> start) {
         return new CodeTransform() {
             @Override
             public void atStart(CodeBuilder code) {
@@ -1149,12 +1152,12 @@ final class GamePatches {
         });
     }
 
-    private static ClassTransform inMethod(String name, String descriptor, CodeTransform code) {
+    static ClassTransform inMethod(String name, String descriptor, CodeTransform code) {
         return ClassTransform.transformingMethodBodies(
                 method -> method.methodName().equalsString(name) && method.methodType().equalsString(descriptor), code);
     }
 
-    private static boolean isCall(CodeElement element, String owner, String name, String descriptor) {
+    static boolean isCall(CodeElement element, String owner, String name, String descriptor) {
         return element instanceof InvokeInstruction call
                 && call.owner().asInternalName().equals(owner)
                 && call.name().equalsString(name)

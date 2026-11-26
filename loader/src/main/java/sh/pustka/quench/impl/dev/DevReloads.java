@@ -2,10 +2,13 @@ package sh.pustka.quench.impl.dev;
 
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.Map;
 
 import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import sh.pustka.quench.impl.Mods;
 
 /**
  * Hot reload's game side, for both sides: reloads data packs on the running server, and is
@@ -45,10 +48,21 @@ public final class DevReloads {
     }
 
     /**
-     * After hot reload swapped classes in. Re-running changed classes' registrations and binding
-     * their event listeners again goes here, once Quench has events and registration of its own;
-     * vanilla's registries are frozen by now, so content registered straight into them can't be.
+     * After hot reload swapped classes in. A swapped listener needs nothing more: it's bound to its
+     * method, which now runs the new code. Content registered straight into vanilla's registries
+     * can't be registered again, since they're frozen by now.
      */
     public static void afterSwap(List<String> classes) {
+    }
+
+    /**
+     * The mod's listener index changed, as Tongs rebuilt it: binds every mod's listeners again with
+     * the mod's new ones, so an added listener runs from the next event on.
+     *
+     * @param listeners as the launch code hands mods over: "method", "event", "priority" and "receiveCancelled"
+     */
+    public static void rebindListeners(String modId, List<Map<String, Object>> listeners) {
+        Mods.replaceListeners(modId, listeners);
+        LOGGER.info("Hot reload: bound {}'s event listeners again", modId);
     }
 }

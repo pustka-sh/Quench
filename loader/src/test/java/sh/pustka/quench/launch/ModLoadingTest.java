@@ -35,7 +35,7 @@ class ModLoadingTest {
 
     @BeforeEach
     void clearProperties() {
-        for (String key : List.of("fake.mod.main", "fake.mod.client", "fake.mod.sawContents", "fake.mod.beforeFreeze",
+        for (String key : List.of("fake.mod.main", "fake.mod.client", "fake.mod.listener", "fake.mod.sawContents", "fake.mod.beforeFreeze",
                 "fake.registries.created", "fake.registries.frozen", "fake.bootstrap.ran", "fake.main.loader")) {
             System.clearProperty(key);
         }
@@ -76,6 +76,11 @@ class ModLoadingTest {
             // Quench's window title patch runs first, then the mod's Mixin on top of it
             Object minecraft = game.loadClass("net.minecraft.client.Minecraft").getConstructor().newInstance();
             assertEquals("Minecraft 1.0-test (Quench dev) + mixin", minecraft.getClass().getMethod("title").invoke(minecraft));
+
+            // The listener from the mod's index was bound as its main entrypoint ran, and fires
+            Class<?> serverHooks = game.loadClass("sh.pustka.quench.impl.event.ServerHooks");
+            serverHooks.getMethod("starting", game.loadClass("net.minecraft.server.MinecraftServer")).invoke(null, (Object) null);
+            assertEquals("quench-game", System.getProperty("fake.mod.listener"), "the listener's class comes from the game class loader");
         });
 
         assertEquals("quench-game", System.getProperty("fake.mod.main"), "the mod's classes come from the game class loader");

@@ -48,6 +48,8 @@ import org.slf4j.LoggerFactory;
 
 import sh.pustka.quench.launch.GameClassLoader.DevClassChange;
 import sh.pustka.quench.launch.mixin.MixinSupport;
+import sh.pustka.quench.launch.mod.ModLoadingException;
+import sh.pustka.quench.launch.mod.ModMetadata;
 
 /**
  * Hot reload, in development only: swaps a rebuilt mod into the running game. Tongs' dev runs
@@ -83,6 +85,8 @@ final class HotReload {
     private final boolean enhanced;
     /** Every file in the dev folders but classes, with a hash of its contents. */
     private Map<String, String> resources;
+    /** The mod's quench.mod.json as the game uses it: as it started, or with the listeners rebound since. */
+    private JsonObject metadata;
 
     HotReload(GameClassLoader loader, Instrumentation inst, String side, List<Path> devFolders, Set<String> metadataFiles) {
         this.loader = loader;
@@ -92,6 +96,60 @@ final class HotReload {
         this.metadataFiles = metadataFiles;
         this.enhanced = enhancedRedefinition();
         this.resources = resources();
+        this.metadata = readMetadata();
+    }
+
+    /** The dev mod's quench.mod.json, from the first dev folder that has one, as discovery reads it; null if none can be read. */
+    private JsonObject readMetadata() {
+        for (Path folder : devFolders) {
+            Path file = folder.resolve(ModMetadata.FILE);
+            if (Files.isRegularFile(file)) {
+                try {
+                    return JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+                } catch (IOException | RuntimeException e) {
+                    LOGGER.warn("Hot reload couldn't read {}", file, e);
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * When quench.mod.json changed only in its listeners, as Tongs' index does when a listener is
+     * added, removed or changes its event or priority, the game binds them again. Anything else in
+     * it is read only as the game starts.
+     *
+     * @return whether the change was only to the listeners, now bound again
+     */
+    private boolean rebindListeners() {
+        JsonObject now = readMetadata();
+        if (metadata == null || now == null) {
+            return false;
+        }
+        JsonObject before = metadata.deepCopy();
+        JsonObject after = now.deepCopy();
+        before.remove("listeners");
+        after.remove("listeners");
+        if (!before.equals(after)) {
+            return false;
+        }
+        ModMetadata parsed;
+        try {
+            parsed = ModMetadata.parse(now.toString(), ModMetadata.FILE);
+        } catch (ModLoadingException e) {
+            return false;
+        }
+        List<Map<String, Object>> listeners = new ArrayList<>();
+        for (ModMetadata.Listener listener : parsed.listeners()) {
+            listeners.add(Map.of("method", listener.method(), "event", listener.event(), "priority", listener.priority(),
+                    "receiveCancelled", listener.receiveCancelled()));
+        }
+        if (!callGame(DEV_RELOADS, "rebindListeners", parsed.id(), listeners)) {
+            return false;
+        }
+        metadata = now;
+        return true;
     }
 
     /** From {@link DevAgent}, before the game starts. */
@@ -229,7 +287,9 @@ final class HotReload {
         boolean assets = changedFiles.stream().anyMatch(file -> file.startsWith("assets/"));
         boolean data = changedFiles.stream().anyMatch(file -> file.startsWith("data/"));
         for (String file : changedFiles) {
-            if (metadataFiles.contains(file)) {
+            if (file.equals(ModMetadata.FILE) && rebindListeners()) {
+                notes.add("The mod's event listeners changed, so they're bound again");
+            } else if (metadataFiles.contains(file)) {
                 notes.add(file + " changed; the game reads it only as it starts, so restart to use it");
             }
         }

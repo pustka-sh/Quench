@@ -20,20 +20,34 @@ import com.google.gson.JsonParser;
  * @param entrypoints  class names per kind: {@code main}, {@code client}, {@code server}
  * @param depends      mod id to accepted versions; {@code minecraft}, {@code quench} and {@code java} are built in
  * @param breaks       mod id to versions this mod doesn't work with
- * @param mixins        Mixin config files
- * @param versionLocked the Minecraft version the mod was built against, if it uses Minecraft's own
- *                      classes or Mixins: Tongs writes it as the mod builds. Null for a mod that uses
- *                      only Quench's API, which isn't tied to one Minecraft version
- * @param source        where the file came from, for messages
+ * @param mixins          Mixin config files
+ * @param listeners       the listener index Tongs writes as the mod builds: each {@code @Listen} method
+ * @param listenerClasses listener classes the author listed by name; only Tongs' index binds listeners
+ * @param versionLocked   the Minecraft version the mod was built against, if it uses Minecraft's own
+ *                        classes or Mixins: Tongs writes it as the mod builds. Null for a mod that uses
+ *                        only Quench's API, which isn't tied to one Minecraft version
+ * @param source          where the file came from, for messages
  */
 public record ModMetadata(String id, Version version, String name, String environment, Map<String, List<String>> entrypoints,
                           Map<String, VersionRange> depends, Map<String, VersionRange> breaks, List<String> mixins,
-                          String versionLocked, String source) {
+                          List<Listener> listeners, List<String> listenerClasses, String versionLocked, String source) {
     public static final String FILE = "quench.mod.json";
     public static final int SCHEMA = 1;
+    /** Listener priorities as the index writes them, earliest first. */
+    public static final List<String> PRIORITIES = List.of("earliest", "early", "normal", "late", "latest");
     private static final Pattern ID = Pattern.compile("[a-z][a-z0-9_-]{1,63}");
     private static final Set<String> ENVIRONMENTS = Set.of("*", "client", "server");
     private static final Set<String> ENTRYPOINT_KINDS = Set.of("main", "client", "server");
+
+    /**
+     * One {@code @Listen} method, as Tongs indexes it.
+     *
+     * @param method   its class's binary name and its own name, such as {@code com.example.Listeners.onTick}
+     * @param event    its event's binary name, such as {@code sh.pustka.quench.api.event.server.ServerTickEvent$End}
+     * @param priority one of {@link #PRIORITIES}
+     */
+    public record Listener(String method, String event, String priority, boolean receiveCancelled) {
+    }
     private static final Set<String> KNOWN_FIELDS = Set.of(
             "schema", "id", "version", "name", "environment", "entrypoints", "listeners", "transformers", "mixins", "depends", "breaks",
             "versionLocked");
@@ -100,10 +114,13 @@ public record ModMetadata(String id, Version version, String name, String enviro
         Map<String, VersionRange> breaks = ranges(root, "breaks", problems, where);
         List<String> mixins = root.has("mixins") ? strings(root.get("mixins"), "mixins", problems, where) : List.of();
         String versionLocked = root.has("versionLocked") ? string(root, "versionLocked", problems, where) : null;
-        for (String field : List.of("listeners", "transformers")) {
-            if (root.has(field)) {
-                strings(root.get(field), field, problems, where);
-            }
+        List<Listener> listeners = new ArrayList<>();
+        List<String> listenerClasses = new ArrayList<>();
+        if (root.has("listeners")) {
+            listeners(root.get("listeners"), listeners, listenerClasses, problems, where);
+        }
+        if (root.has("transformers")) {
+            strings(root.get("transformers"), "transformers", problems, where);
         }
         for (String field : root.keySet()) {
             if (!KNOWN_FIELDS.contains(field)) {
@@ -114,7 +131,37 @@ public record ModMetadata(String id, Version version, String name, String enviro
         if (!problems.isEmpty()) {
             throw new ModLoadingException(problems);
         }
-        return new ModMetadata(id, version, name, environment, Map.copyOf(entrypoints), depends, breaks, mixins, versionLocked, source);
+        return new ModMetadata(id, version, name, environment, Map.copyOf(entrypoints), depends, breaks, mixins, List.copyOf(listeners),
+                List.copyOf(listenerClasses), versionLocked, source);
+    }
+
+    /** Class names as an author writes them, or index entries as Tongs writes them. */
+    private static void listeners(JsonElement value, List<Listener> listeners, List<String> classes, List<String> problems, String where) {
+        if (!value.isJsonArray()) {
+            problems.add(where + ": \"listeners\" must be a list");
+            return;
+        }
+        for (JsonElement element : value.getAsJsonArray()) {
+            if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
+                classes.add(element.getAsString());
+            } else if (element.isJsonObject()) {
+                JsonObject entry = element.getAsJsonObject();
+                String method = string(entry, "method", problems, where + ": a listener");
+                String event = string(entry, "event", problems, where + ": a listener");
+                String priority = entry.has("priority") ? string(entry, "priority", problems, where + ": a listener") : "normal";
+                if (priority != null && !PRIORITIES.contains(priority)) {
+                    problems.add(where + ": listener " + method + " has the priority \"" + priority + "\"; use one of " + PRIORITIES);
+                }
+                JsonElement receive = entry.get("receiveCancelled");
+                boolean receiveCancelled = receive != null && receive.isJsonPrimitive() && receive.getAsJsonPrimitive().isBoolean()
+                        && receive.getAsBoolean();
+                if (method != null && event != null && priority != null) {
+                    listeners.add(new Listener(method, event, priority, receiveCancelled));
+                }
+            } else {
+                problems.add(where + ": \"listeners\" must hold listener class names or Tongs' listener entries");
+            }
+        }
     }
 
     private static String string(JsonObject root, String field, List<String> problems, String where) {

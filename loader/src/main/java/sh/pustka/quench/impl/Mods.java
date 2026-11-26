@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -15,6 +16,8 @@ import sh.pustka.quench.api.DedicatedServerModInitializer;
 import sh.pustka.quench.api.ModInfo;
 import sh.pustka.quench.api.ModInitializer;
 import sh.pustka.quench.api.Side;
+import sh.pustka.quench.api.event.Priority;
+import sh.pustka.quench.impl.event.Events;
 import sh.pustka.quench.impl.anneal.Anneal;
 
 /**
@@ -37,7 +40,7 @@ public final class Mods {
      * @param mixins the mod's Mixin config files
      */
     public record LoadedMod(String id, String name, String version, Map<String, List<String>> entrypoints, List<Path> paths,
-                            List<String> mixins) implements ModInfo {
+                            List<String> mixins, List<Events.Entry> listeners) implements ModInfo {
     }
 
     private static List<LoadedMod> mods = List.of();
@@ -68,13 +71,43 @@ public final class Mods {
         Map<String, LoadedMod> ids = new HashMap<>();
         for (Map<String, Object> mod : loaded) {
             List<Path> paths = ((List<String>) mod.getOrDefault("paths", List.of())).stream().map(Path::of).toList();
-            LoadedMod loadedMod = new LoadedMod((String) mod.get("id"), (String) mod.get("name"), (String) mod.get("version"),
-                    (Map<String, List<String>>) mod.get("entrypoints"), paths, List.copyOf((List<String>) mod.getOrDefault("mixins", List.of())));
+            String id = (String) mod.get("id");
+            String name = (String) mod.get("name");
+            LoadedMod loadedMod = new LoadedMod(id, name, (String) mod.get("version"),
+                    (Map<String, List<String>>) mod.get("entrypoints"), paths, List.copyOf((List<String>) mod.getOrDefault("mixins", List.of())),
+                    listeners(id, name, (List<Map<String, Object>>) mod.getOrDefault("listeners", List.of())));
             list.add(loadedMod);
             ids.put(loadedMod.id(), loadedMod);
         }
         mods = List.copyOf(list);
         byId = Map.copyOf(ids);
+    }
+
+    /** A mod's listener index, as the launch code hands it over in maps. */
+    private static List<Events.Entry> listeners(String id, String name, List<Map<String, Object>> maps) {
+        List<Events.Entry> listeners = new ArrayList<>();
+        for (Map<String, Object> listener : maps) {
+            listeners.add(new Events.Entry(id, name, (String) listener.get("method"), (String) listener.get("event"),
+                    Priority.valueOf(((String) listener.get("priority")).toUpperCase(Locale.ROOT)), (Boolean) listener.get("receiveCancelled")));
+        }
+        return List.copyOf(listeners);
+    }
+
+    /** Hot reload's: the mod's listener index changed, so its listeners and every other mod's are bound again. */
+    public static synchronized void replaceListeners(String id, List<Map<String, Object>> maps) {
+        List<LoadedMod> list = new ArrayList<>(mods);
+        for (int i = 0; i < list.size(); i++) {
+            LoadedMod mod = list.get(i);
+            if (mod.id().equals(id)) {
+                list.set(i, new LoadedMod(mod.id(), mod.name(), mod.version(), mod.entrypoints(), mod.paths(), mod.mixins(),
+                        listeners(mod.id(), mod.name(), maps)));
+            }
+        }
+        mods = List.copyOf(list);
+        Map<String, LoadedMod> ids = new HashMap<>();
+        mods.forEach(mod -> ids.put(mod.id(), mod));
+        byId = Map.copyOf(ids);
+        bindListeners();
     }
 
     public static List<LoadedMod> all() {
@@ -151,6 +184,17 @@ public final class Mods {
     private static void runMain() {
         mainRan = true;
         run("main", ModInitializer.class, ModInitializer::onInitialize);
+        bindListeners();
+    }
+
+    /** Binds every mod's listeners from their index; hot reload calls it again after a mod's listeners change. */
+    public static synchronized void bindListeners() {
+        List<Events.Entry> entries = new ArrayList<>();
+        mods.forEach(mod -> entries.addAll(mod.listeners()));
+        int bound = Events.bind(entries, side.equals("client"), Mods.class.getClassLoader());
+        if (bound > 0) {
+            LOGGER.info("Bound {} event {}", bound, bound == 1 ? "listener" : "listeners");
+        }
     }
 
     private static <T> void run(String kind, Class<T> type, Consumer<T> call) {

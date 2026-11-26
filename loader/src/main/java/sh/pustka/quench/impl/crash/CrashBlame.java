@@ -12,6 +12,8 @@ import java.util.Set;
 import java.util.function.Function;
 
 import sh.pustka.quench.impl.Mods;
+import sh.pustka.quench.impl.event.Events;
+import sh.pustka.quench.impl.event.ListenerException;
 
 /**
  * Works out which mod a crash points at, from the exception alone: its stack trace, its causes
@@ -53,6 +55,8 @@ public final class CrashBlame {
         MIXIN_HANDLER,
         /** The mod's entrypoint failed. */
         ENTRYPOINT,
+        /** The mod's event listener threw, or couldn't be bound. */
+        LISTENER,
         /** A class the mod's Mixin changed is in the stack. */
         MIXIN_TARGET;
 
@@ -123,6 +127,10 @@ public final class CrashBlame {
         for (Throwable throwable : chain) {
             if (throwable instanceof Mods.ModEntrypointException failed) {
                 evidence.add(new Evidence(failed.modId(), Kind.ENTRYPOINT, failed.getMessage()));
+            } else if (throwable instanceof ListenerException failed) {
+                evidence.add(new Evidence(failed.modId(), Kind.LISTENER, failed.getMessage()));
+            } else if (throwable instanceof Events.BindingException failed) {
+                evidence.add(new Evidence(failed.modId(), Kind.LISTENER, failed.getMessage()));
             }
         }
         List<Throwable> suppressed = new ArrayList<>();

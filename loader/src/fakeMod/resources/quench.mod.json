@@ -8,6 +8,9 @@
     "client": ["com.example.fakemod.FakeClient"]
   },
   "mixins": ["fakemod.mixins.json"],
+  "listeners": [
+    {"method": "com.example.fakemod.FakeListeners.onStarting", "event": "sh.pustka.quench.api.event.server.ServerStartingEvent"}
+  ],
   "depends": {
     "minecraft": "1.0.x",
     "java": ">=25"

@@ -208,6 +208,16 @@ final class Launch {
             entry.put("entrypoints", mod.metadata().entrypoints());
             entry.put("paths", mod.paths().stream().map(path -> path.toAbsolutePath().toString()).toList());
             entry.put("mixins", mod.metadata().mixins());
+            List<Map<String, Object>> listeners = new ArrayList<>();
+            for (ModMetadata.Listener listener : mod.metadata().listeners()) {
+                listeners.add(Map.of("method", listener.method(), "event", listener.event(), "priority", listener.priority(),
+                        "receiveCancelled", listener.receiveCancelled()));
+            }
+            entry.put("listeners", listeners);
+            if (listeners.isEmpty() && !mod.metadata().listenerClasses().isEmpty()) {
+                LOGGER.warn("{} lists listener classes, but Quench only binds the listeners Tongs indexes as it builds a mod; "
+                        + "rebuild it with Tongs", mod.metadata().name());
+            }
             data.add(entry);
         }
         classLoader.loadClass("sh.pustka.quench.impl.Mods").getMethod("init", String.class, List.class, String.class)
