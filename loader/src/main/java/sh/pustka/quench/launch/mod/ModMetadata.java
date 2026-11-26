@@ -20,18 +20,23 @@ import com.google.gson.JsonParser;
  * @param entrypoints  class names per kind: {@code main}, {@code client}, {@code server}
  * @param depends      mod id to accepted versions; {@code minecraft}, {@code quench} and {@code java} are built in
  * @param breaks       mod id to versions this mod doesn't work with
- * @param mixins       Mixin config files, not supported yet
- * @param source       where the file came from, for messages
+ * @param mixins        Mixin config files
+ * @param versionLocked the Minecraft version the mod was built against, if it uses Minecraft's own
+ *                      classes or Mixins: Tongs writes it as the mod builds. Null for a mod that uses
+ *                      only Quench's API, which isn't tied to one Minecraft version
+ * @param source        where the file came from, for messages
  */
 public record ModMetadata(String id, Version version, String name, String environment, Map<String, List<String>> entrypoints,
-                          Map<String, VersionRange> depends, Map<String, VersionRange> breaks, List<String> mixins, String source) {
+                          Map<String, VersionRange> depends, Map<String, VersionRange> breaks, List<String> mixins,
+                          String versionLocked, String source) {
     public static final String FILE = "quench.mod.json";
     public static final int SCHEMA = 1;
     private static final Pattern ID = Pattern.compile("[a-z][a-z0-9_-]{1,63}");
     private static final Set<String> ENVIRONMENTS = Set.of("*", "client", "server");
     private static final Set<String> ENTRYPOINT_KINDS = Set.of("main", "client", "server");
     private static final Set<String> KNOWN_FIELDS = Set.of(
-            "schema", "id", "version", "name", "environment", "entrypoints", "listeners", "transformers", "mixins", "depends", "breaks");
+            "schema", "id", "version", "name", "environment", "entrypoints", "listeners", "transformers", "mixins", "depends", "breaks",
+            "versionLocked");
 
     /** True if the mod runs on this side ("client" or "server"). */
     public boolean runsOn(String side) {
@@ -94,6 +99,7 @@ public record ModMetadata(String id, Version version, String name, String enviro
         Map<String, VersionRange> depends = ranges(root, "depends", problems, where);
         Map<String, VersionRange> breaks = ranges(root, "breaks", problems, where);
         List<String> mixins = root.has("mixins") ? strings(root.get("mixins"), "mixins", problems, where) : List.of();
+        String versionLocked = root.has("versionLocked") ? string(root, "versionLocked", problems, where) : null;
         for (String field : List.of("listeners", "transformers")) {
             if (root.has(field)) {
                 strings(root.get(field), field, problems, where);
@@ -108,7 +114,7 @@ public record ModMetadata(String id, Version version, String name, String enviro
         if (!problems.isEmpty()) {
             throw new ModLoadingException(problems);
         }
-        return new ModMetadata(id, version, name, environment, Map.copyOf(entrypoints), depends, breaks, mixins, source);
+        return new ModMetadata(id, version, name, environment, Map.copyOf(entrypoints), depends, breaks, mixins, versionLocked, source);
     }
 
     private static String string(JsonObject root, String field, List<String> problems, String where) {

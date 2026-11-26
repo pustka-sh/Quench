@@ -84,6 +84,13 @@ public abstract class ProcessModMetadataTask extends DefaultTask {
     @Input
     public abstract Property<Boolean> getGenerateEntrypoints();
 
+    /**
+     * The Minecraft version the mod builds against. A mod that uses Minecraft's own classes or
+     * Mixins gets it as {@code versionLocked} in its quench.mod.json.
+     */
+    @Input
+    public abstract Property<String> getMinecraftVersion();
+
     /** What problems with quench.mod.json say they're about: the project's name. */
     @Internal
     public abstract Property<String> getSourceName();
@@ -112,6 +119,7 @@ public abstract class ProcessModMetadataTask extends DefaultTask {
         request.add("classpath", paths(getCompileClasspath()));
         request.add("quenchClasspath", paths(getQuenchClasspath()));
         request.addProperty("generateEntrypoints", getGenerateEntrypoints().get());
+        request.addProperty("minecraftVersion", getMinecraftVersion().get());
         request.addProperty("source", getSourceName().get());
 
         WorkQueue queue = getWorkerExecutor().processIsolation(spec -> {
@@ -145,6 +153,10 @@ public abstract class ProcessModMetadataTask extends DefaultTask {
             getLogger().lifecycle("Tongs: added {} {} {} to quench.mod.json: {}", kind.getValue().getAsJsonArray().size(), kind.getKey(),
                     kind.getValue().getAsJsonArray().size() == 1 ? "entrypoint" : "entrypoints",
                     String.join(", ", strings(kind.getValue().getAsJsonArray())));
+        }
+        if (result.has("versionLocked")) {
+            getLogger().lifecycle("Tongs: this mod is tied to Minecraft {}, since {}; a mod that uses only sh.pustka.quench.api isn't",
+                    getMinecraftVersion().get(), result.get("versionLocked").getAsString());
         }
     }
 

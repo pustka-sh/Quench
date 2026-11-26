@@ -2,6 +2,7 @@ package sh.pustka.quench.impl;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -11,7 +12,9 @@ import org.slf4j.LoggerFactory;
 
 import sh.pustka.quench.api.ClientModInitializer;
 import sh.pustka.quench.api.DedicatedServerModInitializer;
+import sh.pustka.quench.api.ModInfo;
 import sh.pustka.quench.api.ModInitializer;
+import sh.pustka.quench.api.Side;
 import sh.pustka.quench.impl.anneal.Anneal;
 
 /**
@@ -28,21 +31,28 @@ public final class Mods {
     private static final Logger LOGGER = LoggerFactory.getLogger("Quench");
 
     /**
-     * One loaded mod.
+     * One loaded mod, which the API shows as a {@link ModInfo}.
      *
      * @param paths  the mod's jar, or in development its classes and resources folders
      * @param mixins the mod's Mixin config files
      */
     public record LoadedMod(String id, String name, String version, Map<String, List<String>> entrypoints, List<Path> paths,
-                            List<String> mixins) {
+                            List<String> mixins) implements ModInfo {
     }
 
     private static List<LoadedMod> mods = List.of();
+    private static Map<String, LoadedMod> byId = Map.of();
     private static String side = "client";
+    private static Path gameDirectory = Path.of("").toAbsolutePath();
     private static boolean mainRan;
     private static boolean sideRan;
 
     private Mods() {
+    }
+
+    /** {@link #init(String, List, String)} with the working directory as the game directory. */
+    public static void init(String side, List<Map<String, Object>> loaded) {
+        init(side, loaded, Path.of("").toAbsolutePath().toString());
     }
 
     /**
@@ -51,19 +61,43 @@ public final class Mods {
      * absolute path strings, and "mixins", the mod's Mixin config files.
      */
     @SuppressWarnings("unchecked")
-    public static synchronized void init(String side, List<Map<String, Object>> loaded) {
+    public static synchronized void init(String side, List<Map<String, Object>> loaded, String gameDirectory) {
         Mods.side = side;
+        Mods.gameDirectory = Path.of(gameDirectory);
         List<LoadedMod> list = new ArrayList<>();
+        Map<String, LoadedMod> ids = new HashMap<>();
         for (Map<String, Object> mod : loaded) {
             List<Path> paths = ((List<String>) mod.getOrDefault("paths", List.of())).stream().map(Path::of).toList();
-            list.add(new LoadedMod((String) mod.get("id"), (String) mod.get("name"), (String) mod.get("version"),
-                    (Map<String, List<String>>) mod.get("entrypoints"), paths, List.copyOf((List<String>) mod.getOrDefault("mixins", List.of()))));
+            LoadedMod loadedMod = new LoadedMod((String) mod.get("id"), (String) mod.get("name"), (String) mod.get("version"),
+                    (Map<String, List<String>>) mod.get("entrypoints"), paths, List.copyOf((List<String>) mod.getOrDefault("mixins", List.of())));
+            list.add(loadedMod);
+            ids.put(loadedMod.id(), loadedMod);
         }
         mods = List.copyOf(list);
+        byId = Map.copyOf(ids);
     }
 
     public static List<LoadedMod> all() {
         return mods;
+    }
+
+    /** The same list, as the API's type. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static List<ModInfo> infos() {
+        return (List) mods;
+    }
+
+    /** The loaded mod with this id, or null. */
+    public static LoadedMod info(String id) {
+        return byId.get(id);
+    }
+
+    public static Side side() {
+        return side.equals("client") ? Side.CLIENT : Side.SERVER;
+    }
+
+    public static Path gameDirectory() {
+        return gameDirectory;
     }
 
     /** Runs just before Minecraft freezes its built-in registries; later calls do nothing. */

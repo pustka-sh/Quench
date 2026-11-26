@@ -217,6 +217,7 @@ public final class TongsPlugin implements Plugin<Project> {
             task.getCompileClasspath().from(main.getCompileClasspath());
             task.getQuenchClasspath().from(quenchClasspath, jarOf(com.google.gson.Gson.class));
             task.getGenerateEntrypoints().set(tongs.getGenerateEntrypoints());
+            task.getMinecraftVersion().set(version);
             task.getSourceName().set(project.getName());
             task.getJavaLauncher().convention(toolchains.launcherFor(java.getToolchain()));
             task.getOutputDirectory().set(modMetadataDir);

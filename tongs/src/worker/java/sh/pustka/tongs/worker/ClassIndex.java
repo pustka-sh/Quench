@@ -12,6 +12,9 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.constantpool.ClassEntry;
+import java.lang.classfile.constantpool.PoolEntry;
+import java.lang.classfile.constantpool.StringEntry;
+import java.lang.classfile.constantpool.Utf8Entry;
 import java.lang.reflect.AccessFlag;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,9 +41,14 @@ import java.util.zip.ZipFile;
  */
 final class ClassIndex implements AutoCloseable {
 
-    /** A class, by its internal name, such as {@code com/example/ExampleMod}. */
+    /**
+     * A class, by its internal name, such as {@code com/example/ExampleMod}.
+     *
+     * @param minecraftClass the first of Minecraft's or Mojang's classes it refers to, with dots, such
+     *                       as {@code net.minecraft.world.level.block.Block}, or null if it uses none
+     */
     record ClassInfo(String name, int flags, String superName, List<String> interfaces, List<MethodInfo> methods,
-                     List<AnnotationInfo> annotations) {
+                     List<AnnotationInfo> annotations, String minecraftClass) {
 
         boolean is(AccessFlag flag) {
             return (flags & flag.mask()) != 0;
@@ -215,7 +223,37 @@ final class ClassIndex implements AutoCloseable {
         return new ClassInfo(model.thisClass().asInternalName(), model.flags().flagsMask(),
                 model.superclass().map(ClassEntry::asInternalName).orElse(null),
                 model.interfaces().stream().map(ClassEntry::asInternalName).toList(),
-                List.copyOf(methods), annotations(model));
+                List.copyOf(methods), annotations(model), minecraftClass(model));
+    }
+
+    /**
+     * The first of Minecraft's or Mojang's classes the class file names anywhere: as a class it uses,
+     * or in a descriptor, signature or annotation. String constants don't count, since a string
+     * that happens to look like a class name doesn't use the class.
+     */
+    private static String minecraftClass(ClassModel model) {
+        Set<Utf8Entry> literals = new HashSet<>();
+        for (PoolEntry entry : model.constantPool()) {
+            if (entry instanceof StringEntry string) {
+                literals.add(string.utf8());
+            }
+        }
+        for (PoolEntry entry : model.constantPool()) {
+            if (entry instanceof Utf8Entry utf8 && !literals.contains(utf8)) {
+                String text = utf8.stringValue();
+                for (String prefix : List.of("net/minecraft/", "com/mojang/")) {
+                    int start = text.indexOf(prefix);
+                    if (start >= 0) {
+                        int end = start;
+                        while (end < text.length() && ";<>()[".indexOf(text.charAt(end)) < 0) {
+                            end++;
+                        }
+                        return text.substring(start, end).replace('/', '.');
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     /** Both visible and invisible annotations: Mixin's own are invisible, kept only in the class file. */

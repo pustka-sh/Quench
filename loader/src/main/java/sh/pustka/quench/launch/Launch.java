@@ -27,6 +27,7 @@ import com.google.gson.JsonParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import sh.pustka.quench.api.Quench;
 import sh.pustka.quench.launch.mixin.MixinSupport;
 import sh.pustka.quench.launch.mod.ModCandidate;
 import sh.pustka.quench.launch.mod.ModDiscovery;
@@ -92,7 +93,7 @@ final class Launch {
         GameClassLoader classLoader = new GameClassLoader(urls.toArray(URL[]::new), Launch.class.getClassLoader(), patches,
                 cache, Boolean.getBoolean("quench.transformCache.verify"), devFolders);
         Thread.currentThread().setContextClassLoader(classLoader);
-        handOver(classLoader, side, mods);
+        handOver(classLoader, side, mods, gameDirectory);
         startMixin(classLoader, side, mods);
         if (Boolean.getBoolean("quench.hotReload")) {
             HotReload.start(classLoader, gameDirectory, side, devFolders, metadataFiles(mods, devFolders));
@@ -105,9 +106,16 @@ final class Launch {
 
     private static List<ModCandidate> findMods(String side, URL game, Path gameDirectory) throws ModLoadingException {
         List<ModCandidate> found = ModDiscovery.discover(gameDirectory, System.getProperty(ModDiscovery.DEV_MOD_PROPERTY));
+        Version minecraft = minecraftVersion(game);
+        if (minecraft != null) {
+            // Game-side code reads it from here: Quench.minecraftVersion()
+            System.setProperty("quench.minecraftVersion", minecraft.toString());
+        }
         List<ModResolver.BuiltIn> builtIns = List.of(
-                new ModResolver.BuiltIn("minecraft", "Minecraft", minecraftVersion(game)),
+                new ModResolver.BuiltIn("minecraft", "Minecraft", minecraft),
                 new ModResolver.BuiltIn("quench", "Quench", Version.parse(System.getProperty("quench.version"))),
+                // A constant, so this doesn't load the API's class in the launch class loader
+                new ModResolver.BuiltIn("quench-api", "Quench's API", Version.parse(Quench.API_VERSION)),
                 new ModResolver.BuiltIn("java", "Java", Version.parse(String.valueOf(Runtime.version().feature()))));
         List<ModCandidate> mods = ModResolver.resolve(found, builtIns, side);
 
@@ -118,7 +126,25 @@ final class Launch {
             }
             LOGGER.info("Loading {} {}: {}", mods.size(), mods.size() == 1 ? "mod" : "mods", list);
         }
+        warnVersionLocked(mods, minecraft);
         return mods;
+    }
+
+    /**
+     * A mod that uses Minecraft's own classes or Mixins is tied to the version it was built against,
+     * which Tongs records. It may still work on another, so it loads, with a warning that names it.
+     */
+    private static void warnVersionLocked(List<ModCandidate> mods, Version minecraft) {
+        if (minecraft == null) {
+            return;
+        }
+        for (ModCandidate mod : mods) {
+            String builtFor = mod.metadata().versionLocked();
+            if (builtFor != null && !builtFor.equals(minecraft.toString())) {
+                LOGGER.warn("{} was built for Minecraft {} and uses its classes directly, so it may not work on {}; look for an update if it breaks",
+                        mod.metadata().name(), builtFor, minecraft);
+            }
+        }
     }
 
     /** The folders of the mod being developed, as Tongs passes them in quench.devMod, if that mod loads. */
@@ -172,7 +198,7 @@ final class Launch {
     }
 
     /** Gives the mod list to the game side's Mods class, using only JDK types since it lives in another class loader. */
-    private static void handOver(GameClassLoader classLoader, String side, List<ModCandidate> mods) throws ReflectiveOperationException {
+    private static void handOver(GameClassLoader classLoader, String side, List<ModCandidate> mods, Path gameDirectory) throws ReflectiveOperationException {
         List<Map<String, Object>> data = new ArrayList<>();
         for (ModCandidate mod : mods) {
             Map<String, Object> entry = new LinkedHashMap<>();
@@ -184,7 +210,8 @@ final class Launch {
             entry.put("mixins", mod.metadata().mixins());
             data.add(entry);
         }
-        classLoader.loadClass("sh.pustka.quench.impl.Mods").getMethod("init", String.class, List.class).invoke(null, side, data);
+        classLoader.loadClass("sh.pustka.quench.impl.Mods").getMethod("init", String.class, List.class, String.class)
+                .invoke(null, side, data, gameDirectory.toString());
     }
 
     /** The version in the game jar's version.json, or null if it has none. */

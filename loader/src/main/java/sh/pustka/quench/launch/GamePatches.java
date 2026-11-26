@@ -56,7 +56,8 @@ final class GamePatches {
 
     /** The client also runs an integrated server for singleplayer, so it gets the server's patches too. */
     static List<ClassPatch> client() {
-        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
+        List<ClassPatch> patches = new ArrayList<>(ApiInjections.patches());
+        patches.addAll(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
         patches.addAll(crashReports());
         patches.add(crashWindow());
         patches.addAll(anneal());
@@ -538,7 +539,8 @@ final class GamePatches {
     }
 
     static List<ClassPatch> server() {
-        List<ClassPatch> patches = new ArrayList<>(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
+        List<ClassPatch> patches = new ArrayList<>(ApiInjections.patches());
+        patches.addAll(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
         patches.addAll(crashReports());
         patches.addAll(anneal());
         patches.addAll(fastStartup(false));

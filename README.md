@@ -4,7 +4,7 @@ Quench is a mod loader for Minecraft: Java Edition, built as an alternative to F
 
 Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its tooling compile against Mojang's jar directly, with no remapping step.
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. There's no mod API yet beyond entrypoints.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has its first part: types for ids, blocks, items, positions, worlds, entities and servers. Events and registration come next.
 
 ## At a glance
 
@@ -359,7 +359,7 @@ A mod is a jar with a `quench.mod.json` at its root. [`example-mod`](example-mod
   - The side's own entrypoints run once the bootstrap has finished, before the window opens or the server starts.
   - If one throws, the crash names the mod and the class.
   - Listing them is optional with Tongs: it adds every class that implements one of these interfaces as it builds the mod; see [Build-time checks](#build-time-checks).
-- **`depends` and `breaks`:** map mod ids to versions. Besides mod ids, `minecraft`, `quench` and `java` are built in.
+- **`depends` and `breaks`:** map mod ids to versions. Besides mod ids, `minecraft`, `quench`, `quench-api` and `java` are built in.
   - Ranges can be exact (`1.4.2`), wildcards (`26.3.x`, `1.x`, `*`), comparisons (`>=0.1.0`), `^1.2.0` (same major version) or `~1.2.0` (same minor version).
   - Constraints separated by spaces must all hold, and `||` separates alternatives.
   - Comparisons rank pre-releases below their release, so `0.1.0-SNAPSHOT` doesn't meet `>=0.1.0`, but wildcards include them.
@@ -373,6 +373,38 @@ Quench can't start because of 2 problems with your mods:
 ```
 
 During development, `runClient` and `runServer` load the project being built as a mod; Tongs passes its classes and resources folders to Quench.
+
+### Quench's API
+
+`sh.pustka.quench.api` is meant to keep working across Minecraft releases. It never names Minecraft's classes, so a mod that uses only the API depends on `"quench-api": "0.1.x"` rather than on a Minecraft version, and shouldn't need a rebuild when Minecraft updates. Mods can still use Minecraft's classes and Mixins as well; Tongs then marks them as tied to one version (see [Build-time checks](#build-time-checks)).
+
+This first part has the types the rest of the API is built on. Events, registration, worker threads and rendering hooks come next.
+
+| Type | What it is |
+| --- | --- |
+| `Quench` | Quench's and Minecraft's versions, the side, the loaded mods, and the game and `config` folders |
+| `QId`, `QTag` | Ids such as `minecraft:stone`, and block and item tags such as `minecraft:logs` |
+| `QBlock`, `QBlockState`, `QProperty` | Kinds of block, blocks as placed, and the properties their states vary by |
+| `QItem`, `QItemStack` | Kinds of item, and stacks of them |
+| `QPos`, `QMutablePos`, `QDirection` | Block positions, and the six directions |
+| `QWorld`, `QServerWorld` | A dimension as the client or the server sees it; the server's can be changed |
+| `QEntity`, `QLivingEntity`, `QPlayer` | Entities, ones with health, and players |
+| `QServer` | The dedicated server, or singleplayer's |
+
+```java
+QBlock ruby = QBlock.of("examplemod:ruby_block");
+QBlockState lamp = QBlock.of("minecraft:redstone_lamp").defaultState();
+QProperty<?> lit = QProperty.of(lamp.block(), "lit").orElseThrow();
+lamp.cycle(lit).get(lit); // true
+```
+
+- **No wrappers:** Quench's patches make Minecraft's own classes implement these interfaces. A `QBlockState` is Minecraft's `BlockState`, and a `QPos` its `BlockPos`, so they cost nothing to pass around and compare with `==` or `equals` as Minecraft's do.
+- **The adapter:** each interface's methods call Quench's adapter for this Minecraft version, in `sh.pustka.quench.impl.adapter`. When Minecraft changes, Quench updates the adapter, and the API stays as it is. 26.3 already needs it in places:
+  - Exhaustion has no getter in 26.3, so the adapter reads the field itself.
+  - `facing` and other properties whose values are Minecraft's own types show those values by name, such as `"north"`.
+- **Checked against Minecraft:** a test reads 26.3's jar for any of the vanilla classes' methods with an API method's exact name and descriptor, since vanilla's would run instead. It finds 12, such as `BlockState.isAir()` and `ItemStack.count()`, and each does what the API documents. Another test checks that the API's classes name nothing of Minecraft's.
+- **When:** blocks, items and their properties can be looked up from the `main` entrypoint on. Item stacks can't be made until just after it, since Minecraft gives items their details as its registries freeze.
+- **Threads:** use worlds, entities and players from their own thread: the server thread on the server, the main thread on the client. On the server, reading a block in a chunk that isn't loaded loads it first, as in vanilla.
 
 ### Blocks, items and entities
 
@@ -452,6 +484,10 @@ Tongs' `processModMetadata` task checks a mod as it builds, so mistakes show up 
   - **Injectors:** the `method` of each `@Inject`, `@Redirect`, `@ModifyArg`, `@ModifyArgs`, `@ModifyVariable` and `@ModifyConstant`, and MixinExtras' injectors, must name a method a target declares, by name or name and descriptor. Wildcards and regular expressions aren't checked. With `require = 0`, a miss is only a warning.
   - **The Mixin package:** Mixin refuses to load any other class whose name starts with a config's package, so such a class is an error. A Mixin's own nested classes are fine.
   - **Unlisted Mixins:** a class with `@Mixin` that no config lists is a warning, since it's never applied.
+- **Tied to a Minecraft version:** a mod with Mixins, or with a class that uses any of Minecraft's or Mojang's classes, gets `"versionLocked": "26.3"`, the version it built against. The build says why, such as `com.example.ExampleMod uses net.minecraft.core.Registry`.
+  - **What counts:** the classes a class file names anywhere: those it uses, and those in its descriptors, generic signatures and annotations. A string that only looks like a class name doesn't count.
+  - **Running on another version:** Quench still loads such a mod, and logs a warning naming it, since it may break there.
+  - **Only the API:** a mod that uses nothing but `sh.pustka.quench.api` and the JDK gets no `versionLocked`. Tongs also drops one written by hand.
 
 The checked `quench.mod.json` is written to `build/tongs/mod/` and takes the place of the one in the resources, in the jar and in `runClient` and `runServer`. Quench reads only that file to find a mod's entrypoints, never the mod's classes. That's the entrypoint half of the spec's build-time index; the listener half comes with events.
 
@@ -744,6 +780,7 @@ With both caches, the shaders are again the last part of the reload to be ready,
 | `-Dquench.shaderCache.verify=true` | Compiles every pipeline both ways and logs whether they match |
 
 Today Quench makes these changes:
+- It makes 14 of Minecraft's classes, such as `BlockState` and `ServerLevel`, implement Quench's API types. That's all it does to them.
 - It registers its own content and runs `main` entrypoints just before the built-in registries freeze.
 - It runs the side's entrypoints after Minecraft's bootstrap.
 - It converts each chunk as it loads, for Anneal's block placeholders.

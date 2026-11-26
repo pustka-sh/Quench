@@ -40,6 +40,17 @@ class ModMetadataTest {
     }
 
     @Test
+    void tongsRecordsWhichMinecraftAModIsTiedTo() throws ModLoadingException {
+        ModMetadata locked = ModMetadata.parse("{\"schema\": 1, \"id\": \"locked\", \"version\": \"1.0.0\", \"versionLocked\": \"26.3\"}", "locked.jar");
+        ModMetadata apiOnly = ModMetadata.parse("""
+                {"schema": 1, "id": "portable", "version": "1.0.0", "depends": {"quench-api": "0.1.x"}}""", "portable.jar");
+
+        assertEquals("26.3", locked.versionLocked());
+        assertEquals(null, apiOnly.versionLocked());
+        assertTrue(apiOnly.depends().get("quench-api").contains(Version.parse("0.1.0")));
+    }
+
+    @Test
     void nameDefaultsToTheIdAndEnvironmentToBothSides() throws ModLoadingException {
         ModMetadata mod = ModMetadata.parse("{\"schema\": 1, \"id\": \"tiny\", \"version\": \"0.1.0\"}", "tiny.jar");
         assertEquals("tiny", mod.name());

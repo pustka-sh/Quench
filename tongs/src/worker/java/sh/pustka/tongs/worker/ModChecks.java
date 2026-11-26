@@ -35,9 +35,11 @@ public final class ModChecks {
      *
      * @param requestJson {@code modJson}, {@code resourcesDir} and {@code output} paths; {@code classesDirs},
      *                    {@code classpath} and {@code quenchClasspath} lists of paths; {@code generateEntrypoints};
-     *                    and {@code source}, what quench.mod.json problems say they're about
-     * @return {@code errors} and {@code warnings}, lists of messages, and {@code added}, the
-     *         entrypoints added by kind. With errors, no output is written.
+     *                    {@code minecraftVersion}, the version the mod builds against; and {@code source},
+     *                    what quench.mod.json problems say they're about
+     * @return {@code errors} and {@code warnings}, lists of messages; {@code added}, the
+     *         entrypoints added by kind; and {@code versionLocked}, why the mod is tied to its
+     *         Minecraft version, if it is. With errors, no output is written.
      */
     public static String run(String requestJson) throws IOException, ReflectiveOperationException {
         JsonObject request = JsonParser.parseString(requestJson).getAsJsonObject();
@@ -54,7 +56,7 @@ public final class ModChecks {
             report.warn("This version of Quench can't check quench.mod.json at build time; the game checks it when it starts");
         } else if (!problems.isEmpty()) {
             report.errors.addAll(problems);
-            return result(report, added);
+            return result(report, added, null);
         }
 
         JsonObject root;
@@ -62,34 +64,64 @@ public final class ModChecks {
             JsonElement parsed = JsonParser.parseString(json);
             if (!parsed.isJsonObject()) {
                 report.error("quench.mod.json must be a JSON object");
-                return result(report, added);
+                return result(report, added, null);
             }
             root = parsed.getAsJsonObject();
         } catch (JsonParseException e) {
             report.error("quench.mod.json isn't valid JSON (" + e.getMessage() + ")");
-            return result(report, added);
+            return result(report, added, null);
         }
 
+        String lockedBecause;
         try (ClassIndex classes = new ClassIndex(paths(request, "classesDirs"), paths(request, "classpath"))) {
             String environment = root.has("environment") ? root.get("environment").getAsString() : "*";
             Map<String, List<String>> entrypoints = Entrypoints.index(declaredEntrypoints(root), environment, classes,
                     request.get("generateEntrypoints").getAsBoolean(), report, added);
-            MixinChecks.check(strings(root.get("mixins")), resourcesDir, classes, report);
+            List<String> mixins = strings(root.get("mixins"));
+            MixinChecks.check(mixins, resourcesDir, classes, report);
             if (!report.errors.isEmpty()) {
-                return result(report, added);
+                return result(report, added, null);
             }
+            lockedBecause = versionLockedBecause(classes, mixins);
+            String minecraft = request.has("minecraftVersion") ? request.get("minecraftVersion").getAsString() : null;
+            boolean lockChanges = lockedBecause != null && minecraft != null
+                    ? !root.has("versionLocked") || !root.get("versionLocked").getAsString().equals(minecraft)
+                    : root.has("versionLocked");
             Files.createDirectories(output.getParent());
-            if (added.isEmpty()) {
+            if (added.isEmpty() && !lockChanges) {
                 // Nothing to add, so the file goes in exactly as written
                 Files.writeString(output, json);
             } else {
-                JsonObject all = new JsonObject();
-                entrypoints.forEach((kind, classNames) -> all.add(kind, array(classNames)));
-                root.add("entrypoints", all);
+                if (!added.isEmpty()) {
+                    JsonObject all = new JsonObject();
+                    entrypoints.forEach((kind, classNames) -> all.add(kind, array(classNames)));
+                    root.add("entrypoints", all);
+                }
+                root.remove("versionLocked");
+                if (lockedBecause != null && minecraft != null) {
+                    root.addProperty("versionLocked", minecraft);
+                }
                 Files.writeString(output, GSON.toJson(root) + System.lineSeparator());
             }
         }
-        return result(report, added);
+        return result(report, added, lockedBecause);
+    }
+
+    /**
+     * Why the mod is tied to the Minecraft version it's built against, or null if it uses only
+     * Quench's API: Mixins, or a class that uses one of Minecraft's or Mojang's. Quench then warns
+     * when it runs on another version, where such a mod may break.
+     */
+    private static String versionLockedBecause(ClassIndex classes, List<String> mixins) {
+        if (!mixins.isEmpty()) {
+            return "it has Mixins";
+        }
+        for (ClassIndex.ClassInfo info : classes.own()) {
+            if (info.minecraftClass() != null) {
+                return info.binaryName() + " uses " + info.minecraftClass();
+            }
+        }
+        return null;
     }
 
     private static Map<String, List<String>> declaredEntrypoints(JsonObject root) {
@@ -131,13 +163,16 @@ public final class ModChecks {
         return array;
     }
 
-    private static String result(Report report, Map<String, List<String>> added) {
+    private static String result(Report report, Map<String, List<String>> added, String lockedBecause) {
         JsonObject result = new JsonObject();
         result.add("errors", array(report.errors));
         result.add("warnings", array(report.warnings));
         JsonObject addedJson = new JsonObject();
         added.forEach((kind, classNames) -> addedJson.add(kind, array(classNames)));
         result.add("added", addedJson);
+        if (lockedBecause != null) {
+            result.addProperty("versionLocked", lockedBecause);
+        }
         return GSON.toJson(result);
     }
 }
