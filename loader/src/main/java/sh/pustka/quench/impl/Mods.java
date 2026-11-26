@@ -19,6 +19,7 @@ import sh.pustka.quench.api.Side;
 import sh.pustka.quench.api.event.Priority;
 import sh.pustka.quench.impl.event.Events;
 import sh.pustka.quench.impl.anneal.Anneal;
+import sh.pustka.quench.impl.content.Content;
 
 /**
  * The loaded mods, on the game side of the class loader split, where mod classes can be created.
@@ -40,7 +41,7 @@ public final class Mods {
      * @param mixins the mod's Mixin config files
      */
     public record LoadedMod(String id, String name, String version, Map<String, List<String>> entrypoints, List<Path> paths,
-                            List<String> mixins, List<Events.Entry> listeners) implements ModInfo {
+                            List<String> mixins, List<Events.Entry> listeners, List<String> content) implements ModInfo {
     }
 
     private static List<LoadedMod> mods = List.of();
@@ -75,7 +76,8 @@ public final class Mods {
             String name = (String) mod.get("name");
             LoadedMod loadedMod = new LoadedMod(id, name, (String) mod.get("version"),
                     (Map<String, List<String>>) mod.get("entrypoints"), paths, List.copyOf((List<String>) mod.getOrDefault("mixins", List.of())),
-                    listeners(id, name, (List<Map<String, Object>>) mod.getOrDefault("listeners", List.of())));
+                    listeners(id, name, (List<Map<String, Object>>) mod.getOrDefault("listeners", List.of())),
+                    List.copyOf((List<String>) mod.getOrDefault("content", List.of())));
             list.add(loadedMod);
             ids.put(loadedMod.id(), loadedMod);
         }
@@ -100,7 +102,7 @@ public final class Mods {
             LoadedMod mod = list.get(i);
             if (mod.id().equals(id)) {
                 list.set(i, new LoadedMod(mod.id(), mod.name(), mod.version(), mod.entrypoints(), mod.paths(), mod.mixins(),
-                        listeners(mod.id(), mod.name(), maps)));
+                        listeners(mod.id(), mod.name(), maps), mod.content()));
             }
         }
         mods = List.copyOf(list);
@@ -143,6 +145,8 @@ public final class Mods {
         if (!"false".equalsIgnoreCase(System.getProperty("quench.anneal"))) {
             Anneal.registerContent();
         }
+        // Before any main entrypoint, so mods' code can use every mod's content
+        Content.registerAll(mods);
         runMain();
         numberStates();
     }

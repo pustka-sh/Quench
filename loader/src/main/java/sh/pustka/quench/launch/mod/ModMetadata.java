@@ -23,6 +23,7 @@ import com.google.gson.JsonParser;
  * @param mixins          Mixin config files
  * @param listeners       the listener index Tongs writes as the mod builds: each {@code @Listen} method
  * @param listenerClasses listener classes the author listed by name; only Tongs' index binds listeners
+ * @param content         the mod's content files: blocks and items Quench registers for it; see {@link ContentFile}
  * @param versionLocked   the Minecraft version the mod was built against, if it uses Minecraft's own
  *                        classes or Mixins: Tongs writes it as the mod builds. Null for a mod that uses
  *                        only Quench's API, which isn't tied to one Minecraft version
@@ -30,7 +31,7 @@ import com.google.gson.JsonParser;
  */
 public record ModMetadata(String id, Version version, String name, String environment, Map<String, List<String>> entrypoints,
                           Map<String, VersionRange> depends, Map<String, VersionRange> breaks, List<String> mixins,
-                          List<Listener> listeners, List<String> listenerClasses, String versionLocked, String source) {
+                          List<Listener> listeners, List<String> listenerClasses, List<String> content, String versionLocked, String source) {
     public static final String FILE = "quench.mod.json";
     public static final int SCHEMA = 1;
     /** Listener priorities as the index writes them, earliest first. */
@@ -50,7 +51,7 @@ public record ModMetadata(String id, Version version, String name, String enviro
     }
     private static final Set<String> KNOWN_FIELDS = Set.of(
             "schema", "id", "version", "name", "environment", "entrypoints", "listeners", "transformers", "mixins", "depends", "breaks",
-            "versionLocked");
+            "content", "versionLocked");
 
     /** True if the mod runs on this side ("client" or "server"). */
     public boolean runsOn(String side) {
@@ -122,6 +123,16 @@ public record ModMetadata(String id, Version version, String name, String enviro
         if (root.has("transformers")) {
             strings(root.get("transformers"), "transformers", problems, where);
         }
+        // One file, or a list of them
+        List<String> content = new ArrayList<>();
+        if (root.has("content") && root.get("content").isJsonPrimitive()) {
+            String file = string(root, "content", problems, where);
+            if (file != null) {
+                content.add(file);
+            }
+        } else if (root.has("content")) {
+            content.addAll(strings(root.get("content"), "content", problems, where));
+        }
         for (String field : root.keySet()) {
             if (!KNOWN_FIELDS.contains(field)) {
                 problems.add(where + ": unknown field \"" + field + "\"");
@@ -132,7 +143,7 @@ public record ModMetadata(String id, Version version, String name, String enviro
             throw new ModLoadingException(problems);
         }
         return new ModMetadata(id, version, name, environment, Map.copyOf(entrypoints), depends, breaks, mixins, List.copyOf(listeners),
-                List.copyOf(listenerClasses), versionLocked, source);
+                List.copyOf(listenerClasses), List.copyOf(content), versionLocked, source);
     }
 
     /** Class names as an author writes them, or index entries as Tongs writes them. */

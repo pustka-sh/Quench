@@ -82,6 +82,7 @@ public final class ExampleListeners {
             ExampleMod.LOGGER.info("Demo: {} breaks a ruby block {}: {}", event.player().name(),
                     event.player().mainHandItem().isEmpty() ? "by hand" : "holding " + event.player().mainHandItem().item().id(),
                     event.player().breakBlock(ruby) ? "broken" : "refused, and it's still " + world.blockState(ruby).block().id());
+            DemoActions.useLamp(event.player(), world);
         }
     }
 
@@ -117,6 +118,9 @@ public final class ExampleListeners {
     @Listen
     static void onClientWorldJoin(ClientWorldJoinEvent event) {
         ExampleMod.LOGGER.info("The client joined {} after {} client ticks", event.world().dimension(), clientTicks);
+        if (DEMO) {
+            DemoActions.creativeTabs(event.world());
+        }
     }
 
     @Listen

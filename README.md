@@ -4,7 +4,7 @@ Quench is a mod loader for Minecraft: Java Edition, built as an alternative to F
 
 Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its tooling compile against Mojang's jar directly, with no remapping step.
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, and events for the server, players and the client. Registration comes next.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, events for the server, players and the client, and blocks and items registered from data. Worker threads and rendering hooks come next.
 
 ## At a glance
 
@@ -379,7 +379,7 @@ During development, `runClient` and `runServer` load the project being built as 
 
 `sh.pustka.quench.api` is meant to keep working across Minecraft releases. It never names Minecraft's classes, so a mod that uses only the API depends on `"quench-api": "0.1.x"` rather than on a Minecraft version, and shouldn't need a rebuild when Minecraft updates. Mods can still use Minecraft's classes and Mixins as well; Tongs then marks them as tied to one version (see [Build-time checks](#build-time-checks)).
 
-So far it has the types the rest of the API is built on, and [events](#events). Registration, worker threads and rendering hooks come next.
+So far it has the types the rest of the API is built on, [events](#events), and [blocks and items as data](#blocks-items-and-entities) with behaviors. Worker threads and rendering hooks come next.
 
 | Type | What it is |
 | --- | --- |
@@ -459,28 +459,66 @@ The example mod listens to most of these. With `-Dexamplemod.demo=events`, a pla
 
 ### Blocks, items and entities
 
-Mods register content from their `main` entrypoint with vanilla's own registries. The example mod adds a block and its item:
+Blocks and items are data: a content file, which `quench.mod.json` names under `"content"` (one file, or a list). The example mod's adds a block and a lamp:
 
-```java
-ResourceKey<Block> blockKey = ResourceKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath("examplemod", "ruby_block"));
-Block rubyBlock = Registry.register(BuiltInRegistries.BLOCK, blockKey,
-        new Block(BlockBehaviour.Properties.of().setId(blockKey).strength(3.0F, 6.0F)));
-ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, blockKey.identifier());
-BlockItem item = Registry.register(BuiltInRegistries.ITEM, itemKey,
-        new BlockItem(rubyBlock, new Item.Properties().setId(itemKey).useBlockDescriptionPrefix()));
-item.registerBlocks(Item.BY_BLOCK, item);
+```json
+{
+  "blocks": {
+    "ruby_block": {
+      "strength": [3.0, 6.0],
+      "item": {"tab": "minecraft:building_blocks", "after": "minecraft:emerald_block"}
+    },
+    "ruby_lamp": {
+      "copy": "minecraft:redstone_lamp",
+      "properties": {"lit": "boolean"},
+      "default": {"lit": false},
+      "light": {"lit=true": 15},
+      "behavior": "com.example.RubyLamp",
+      "item": {"tab": "minecraft:redstone_blocks", "after": "minecraft:redstone_lamp"}
+    }
+  }
+}
 ```
 
-Its textures, models and name come from the mod's assets; see below. Minecraft numbers every block state once, when its `Blocks` class loads, and chunk packets carry those numbers, so Quench numbers the states of blocks registered after that, in registry order. Without that, the first chunk holding a mod's block would disconnect the client.
+What a block can set:
 
-Entity types register the same way; the example mod adds `examplemod:ruby_marker`, an invisible entity that only holds a number. Its tracking range is 0, like vanilla's marker, so it never reaches the client. An entity that does would need a client renderer, and Quench has no way to register one yet. Vanilla would log "No data fixer registered" as an error for every mod's entity type; Quench skips that check outside the `minecraft` namespace.
+| Field | What it does |
+| --- | --- |
+| `copy` | Starts from another block's settings, such as `minecraft:stone` |
+| `strength` | Hardness, or `[hardness, blast resistance]` |
+| `sound`, `color` | A sound type and map color by Minecraft's names, in lowercase: `metal`, `color_red` |
+| `light` | A light level, or levels by state, such as `{"lit=true": 15}` |
+| `requiresTool`, `randomTicks` | Drops only with the right tool; gets random ticks, as crops do |
+| `properties`, `default` | What its states vary by, `"boolean"` or `[min, max]`, and their values in the state it's placed in |
+| `behavior` | A class implementing `BlockBehavior` |
+| `item` | Its item's settings, below, or `false` for none |
+
+What an item can set:
+
+| Field | What it does |
+| --- | --- |
+| `stack`, `durability` | How many stack, or how many uses it has |
+| `tool` | `{"kind": "axe", "material": "diamond", "damage": 5.0, "speed": -3.0}`; a material of the mod's own takes `durability`, `speed`, `attackDamageBonus`, `enchantability`, `incorrectFor` and `repairWith` |
+| `fireResistant`, `rarity` | Survives lava; `common`, `uncommon`, `rare` or `epic` |
+| `behavior` | A class implementing `ItemBehavior` |
+| `tab`, `after` | The creative tab it shows in, and the item it follows there; without `after`, it goes at the end |
+
+- **Behaviors:** a `BlockBehavior` can react when a player uses the block, when it's placed, when a neighbor changes, to random ticks, and when something walks on it. An `ItemBehavior` can react when the item is used, in the air or on a block. Both take the API's types, so a behavior keeps working across Minecraft releases. Quench makes one of each per block or item, with its public no-argument constructor.
+- **When:** every mod's content registers just before Minecraft's registries freeze, in mod load order and then each file's own, before any mod's `main` entrypoint runs. So the order never depends on which mod's code runs first, and entrypoints can look up any mod's blocks.
+- **Properties:** a property with the same name and range as one of Minecraft's, such as `lit`, is Minecraft's own, so vanilla code that checks a block for `lit` finds it on the mod's block too. That's also why a copied redstone lamp's light works.
+- **Problems:** Tongs checks content files as the mod builds, with Quench's own reader, and checks each behavior class. It warns about a block or item without its blockstate or item model file. What only the game knows, such as Minecraft's sound names or a block to copy, is checked as the game starts: every problem in a mod's files is listed at once, naming the mod, and the game stops.
+- **Loot:** a block drops what its loot table says, from `data/<mod>/loot_table/blocks/`, as in vanilla; without one, it drops nothing.
+
+Mods can still register straight into vanilla's registries from their `main` entrypoint, as the example mod does for its entity. That ties the mod to its Minecraft version, since it uses Minecraft's classes. Minecraft numbers every block state once, when its `Blocks` class loads, and chunk packets carry those numbers, so Quench numbers the states of blocks registered after that, in registry order. Without that, the first chunk holding a mod's block would disconnect the client.
+
+Entity types have no content files yet; the example mod adds `examplemod:ruby_marker`, an invisible entity that only holds a number. Its tracking range is 0, like vanilla's marker, so it never reaches the client. An entity that does would need a client renderer, and Quench has no way to register one yet. Vanilla would log "No data fixer registered" as an error for every mod's entity type; Quench skips that check outside the `minecraft` namespace.
 
 ### Assets and data
 
 A mod's `assets` and `data` folders work as they do in a resource pack and a data pack. Quench loads each mod's as a built-in pack named `mod/<id>`, from its jar, or in development from its resources folder.
 - **Always on:** the packs sit just above vanilla's, in the order mods load. Resource packs and a world's own data packs still go on top, so they can override what a mod adds.
 - **Where they show:** `/datapack list` shows `[mod/examplemod (mod)]`.
-- **The example mod:** it has its ruby block's texture, model, item model and name in `assets/examplemod`, and a loot table in `data/examplemod`. It also adds the block to vanilla's `#minecraft:mineable/pickaxe` tag from `data/minecraft`.
+- **The example mod:** it has its ruby block's texture, model, item model and name in `assets/examplemod`, and loot tables in `data/examplemod`. Its ruby lamp's models use vanilla's redstone lamp textures. It also adds the ruby block to vanilla's `#minecraft:mineable/pickaxe` tag from `data/minecraft`.
 
 Quench's own pack, `quench`, has the placeholders' model and texture.
 
@@ -539,6 +577,7 @@ Tongs' `processModMetadata` task checks a mod as it builds, so mistakes show up 
   - **Checked:** a listener must be static and take one parameter, one of Quench's events, and return nothing; anything else is an error. Asking for cancelled events of an event that can't be cancelled is a warning.
   - **Client events:** a mod whose `environment` is `server` gets no listeners for client events, with a warning.
   - **Listed classes:** `quench.mod.json` may still name listener classes, as the spec's example does. Each must exist, and one with no `@Listen` methods is a warning.
+- **Content files:** each file `quench.mod.json` names under `content` must be in the resources, and pass Quench's own reader. Each behavior class must exist, implement `BlockBehavior` or `ItemBehavior`, and be public with a public constructor that takes no arguments. A block without `assets/<mod>/blockstates/<name>.json`, or a block or item without `assets/<mod>/items/<name>.json`, is a warning, since it would show as a missing model.
 - **Tied to a Minecraft version:** a mod with Mixins, or with a class that uses any of Minecraft's or Mojang's classes, gets `"versionLocked": "26.3"`, the version it built against. The build says why, such as `com.example.ExampleMod uses net.minecraft.core.Registry`.
   - **What counts:** the classes a class file names anywhere: those it uses, and those in its descriptors, generic signatures and annotations. A string that only looks like a class name doesn't count.
   - **Running on another version:** Quench still loads such a mod, and logs a warning naming it, since it may break there.
@@ -839,6 +878,7 @@ With both caches, the shaders are again the last part of the reload to be ready,
 Today Quench makes these changes:
 - It makes 15 of Minecraft's classes, such as `BlockState` and `ServerLevel`, implement Quench's API types. That's all it does to them.
 - It fires Quench's events from the server's lifecycle and ticks, worlds' ticks, players joining and leaving, block breaking and use, item use, deaths, the client's ticks and its changes of world.
+- It registers mods' content files just before the built-in registries freeze, and puts their items in the creative menu's tabs.
 - It registers its own content and runs `main` entrypoints just before the built-in registries freeze.
 - It runs the side's entrypoints after Minecraft's bootstrap.
 - It converts each chunk as it loads, for Anneal's block placeholders.

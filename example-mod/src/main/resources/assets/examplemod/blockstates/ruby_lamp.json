@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "lit=false": {
+      "model": "examplemod:block/ruby_lamp"
+    },
+    "lit=true": {
+      "model": "examplemod:block/ruby_lamp_on"
+    }
+  }
+}

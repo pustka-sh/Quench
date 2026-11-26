@@ -214,6 +214,7 @@ final class Launch {
                         "receiveCancelled", listener.receiveCancelled()));
             }
             entry.put("listeners", listeners);
+            entry.put("content", mod.metadata().content());
             if (listeners.isEmpty() && !mod.metadata().listenerClasses().isEmpty()) {
                 LOGGER.warn("{} lists listener classes, but Quench only binds the listeners Tongs indexes as it builds a mod; "
                         + "rebuild it with Tongs", mod.metadata().name());

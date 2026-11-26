@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 import sh.pustka.quench.impl.Mods;
+import sh.pustka.quench.impl.content.Content;
 import sh.pustka.quench.impl.event.Events;
 import sh.pustka.quench.impl.event.ListenerException;
 
@@ -131,6 +132,8 @@ public final class CrashBlame {
                 evidence.add(new Evidence(failed.modId(), Kind.LISTENER, failed.getMessage()));
             } else if (throwable instanceof Events.BindingException failed) {
                 evidence.add(new Evidence(failed.modId(), Kind.LISTENER, failed.getMessage()));
+            } else if (throwable instanceof Content.ContentException failed) {
+                evidence.add(new Evidence(failed.modId(), Kind.ENTRYPOINT, failed.getMessage()));
             }
         }
         List<Throwable> suppressed = new ArrayList<>();

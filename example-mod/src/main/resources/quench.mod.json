@@ -9,6 +9,7 @@
     "client": ["com.example.ExampleClient"]
   },
   "mixins": ["examplemod.mixins.json"],
+  "content": "examplemod.content.json",
   "depends": {
     "quench": "0.1.x",
     "minecraft": "26.3.x"

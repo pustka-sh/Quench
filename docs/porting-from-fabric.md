@@ -13,7 +13,8 @@ This guide covers Quench 0.1.0-alpha.1 on Minecraft 26.3.
 | Blocks, items and entities through `Registry.register` and `BuiltInRegistries` | Works as is, from the `main` entrypoint |
 | `assets/` and `data/` in the jar | Load as a built-in pack per mod, as with Fabric's resource loader |
 | Fabric API events (`ServerTickEvents`, `UseBlockCallback`, …) | Quench's own events, on `main` and in the next release; see [Events](#events). Ones Quench doesn't have yet need a Mixin into the vanilla method the event wraps |
-| Fabric API registries and helpers (`FabricBlockSettings`, item groups, networking, rendering APIs) | **No equivalent yet.** Use vanilla's own classes or a Mixin |
+| Fabric API registries and helpers (`FabricBlockSettings`, item groups) | Blocks and items as data in a content file, with item group placement and behavior classes, on `main` and in the next release; see the README's [Blocks, items and entities](../README.md#blocks-items-and-entities). Vanilla's registries still work too |
+| Fabric API networking and rendering APIs | **No equivalent yet.** Use vanilla's own classes or a Mixin |
 | Fabric's `FabricLoader.getInstance()` (config dir, mod list, environment) | `sh.pustka.quench.api.Quench`: `configDir()`, `mods()`, `isLoaded(id)`, `side()`, on `main` and in the next release |
 | Access wideners | Not supported. Use Mixin accessors and invokers |
 | MixinExtras (`@WrapOperation`, `@ModifyExpressionValue`, …) | Not bundled with Quench, unlike Fabric Loader. Rewrite those injectors with plain Mixin |
@@ -105,9 +106,9 @@ Mixin configs and Mixin classes stay as they are. On 26.x there are no refmaps t
 ### 5. Replace Fabric API calls
 
 The most common replacements:
-- **Registering content:** `Registry.register(BuiltInRegistries.BLOCK, key, block)` with a `ResourceKey`, from your `main` entrypoint. See [Blocks, items and entities](../README.md#blocks-items-and-entities).
+- **Registering content:** a content file, on `main` and in the next release, or `Registry.register(BuiltInRegistries.BLOCK, key, block)` with a `ResourceKey` from your `main` entrypoint. See [Blocks, items and entities](../README.md#blocks-items-and-entities).
 - **Events:** use Quench's, below, or find the vanilla method the Fabric event wraps and `@Inject` into it.
-- **Item group entries:** a Mixin into the creative tab's display items builder, until Quench has an API for it.
+- **Item group entries:** for blocks and items in a content file, its `tab` and `after`; for ones registered in code, a Mixin into the creative tab's display items builder.
 
 ### Events
 

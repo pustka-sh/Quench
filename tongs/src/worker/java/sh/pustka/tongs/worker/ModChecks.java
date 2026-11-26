@@ -81,6 +81,10 @@ public final class ModChecks {
             List<String> mixins = strings(root.get("mixins"));
             MixinChecks.check(mixins, resourcesDir, classes, report);
             listeners = Listeners.index(listenerClasses(root), environment, classes, report);
+            JsonElement content = root.get("content");
+            List<String> contentFiles = content == null ? List.of() : content.isJsonPrimitive() ? List.of(content.getAsString()) : strings(content);
+            String modId = root.has("id") ? root.get("id").getAsString() : "";
+            ContentChecks.check(contentFiles, modId, resourcesDir, paths(request, "quenchClasspath"), classes, report);
             if (!report.errors.isEmpty()) {
                 return result(report, added, null, null);
             }

@@ -59,7 +59,7 @@ final class GamePatches {
         List<ClassPatch> patches = new ArrayList<>(ApiInjections.patches());
         // Before Anneal's: code each adds at a method's start goes first, so the backup runs before listeners
         patches.addAll(EventPatches.client());
-        patches.addAll(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
+        patches.addAll(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands(), creativeTabs()));
         patches.addAll(crashReports());
         patches.add(crashWindow());
         patches.addAll(anneal());
@@ -913,6 +913,31 @@ final class GamePatches {
                     code.astore(1);
                     applied.run();
                 })));
+    }
+
+    /**
+     * Puts mods' items in the creative menu's tabs where their content files say: at the end of
+     * {@code CreativeModeTab.buildContents}, the tab's two freshly built collections are handed over
+     * to be reordered in place. Only the client has the menu.
+     */
+    private static ClassPatch creativeTabs() {
+        ClassDesc tab = ClassDesc.of("net.minecraft.world.item.CreativeModeTab");
+        ClassDesc collection = ClassDesc.of("java.util.Collection");
+        ClassDesc set = ClassDesc.of("java.util.Set");
+        return new ClassPatch("net.minecraft.world.item.CreativeModeTab", "put mods' items in creative tabs",
+                applied -> inMethod("buildContents", "(Lnet/minecraft/world/item/CreativeModeTab$ItemDisplayParameters;)V", (code, element) -> {
+                    if (element instanceof ReturnInstruction) {
+                        code.aload(0);
+                        code.aload(0);
+                        code.getfield(tab, "displayItems", collection);
+                        code.aload(0);
+                        code.getfield(tab, "displayItemsSearchTab", set);
+                        code.invokestatic(ClassDesc.of("sh.pustka.quench.impl.content.CreativeTabs"), "built",
+                                MethodTypeDesc.of(ConstantDescs.CD_void, tab, collection, set));
+                        applied.run();
+                    }
+                    code.with(element);
+                }));
     }
 
     /**

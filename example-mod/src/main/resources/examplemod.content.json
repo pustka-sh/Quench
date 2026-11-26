@@ -1,0 +1,16 @@
+{
+  "blocks": {
+    "ruby_block": {
+      "strength": [3.0, 6.0],
+      "item": {"tab": "minecraft:building_blocks", "after": "minecraft:emerald_block"}
+    },
+    "ruby_lamp": {
+      "copy": "minecraft:redstone_lamp",
+      "properties": {"lit": "boolean"},
+      "default": {"lit": false},
+      "light": {"lit=true": 15},
+      "behavior": "com.example.RubyLamp",
+      "item": {"tab": "minecraft:redstone_blocks", "after": "minecraft:redstone_lamp"}
+    }
+  }
+}
