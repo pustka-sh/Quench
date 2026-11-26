@@ -14,7 +14,8 @@ This guide covers Quench 0.1.0-alpha.1 on Minecraft 26.3.
 | `assets/` and `data/` in the jar | Load as a built-in pack per mod, as with Fabric's resource loader |
 | Fabric API events (`ServerTickEvents`, `UseBlockCallback`, …) | Quench's own events, on `main` and in the next release; see [Events](#events). Ones Quench doesn't have yet need a Mixin into the vanilla method the event wraps |
 | Fabric API registries and helpers (`FabricBlockSettings`, item groups) | Blocks and items as data in a content file, with item group placement and behavior classes, on `main` and in the next release; see the README's [Blocks, items and entities](../README.md#blocks-items-and-entities). Vanilla's registries still work too |
-| Fabric API networking and rendering APIs | **No equivalent yet.** Use vanilla's own classes or a Mixin |
+| Fabric API's HUD callback, tooltip callback and key binding helper | `HudRenderEvent`, `ItemTooltipEvent` and `QKeyBinding`, on `main` and in the next release; see [Events](#events) |
+| Fabric API networking, and its other rendering APIs | **No equivalent yet.** Use vanilla's own classes or a Mixin |
 | Fabric's `FabricLoader.getInstance()` (config dir, mod list, environment) | `sh.pustka.quench.api.Quench`: `configDir()`, `mods()`, `isLoaded(id)`, `side()`, on `main` and in the next release |
 | Access wideners | Not supported. Use Mixin accessors and invokers |
 | MixinExtras (`@WrapOperation`, `@ModifyExpressionValue`, …) | Not bundled with Quench, unlike Fabric Loader. Rewrite those injectors with plain Mixin |
@@ -135,6 +136,10 @@ static void onTick(ServerTickEvent.End event) {
 | `ServerLivingEntityEvents.AFTER_DEATH` | `EntityDeathEvent`, which fires just before the loot drops |
 | `ClientTickEvents.START_CLIENT_TICK`, `END_CLIENT_TICK` | `ClientTickEvent.Start`, `.End` |
 | `ClientWorldEvents.AFTER_CLIENT_WORLD_CHANGE` | `ClientWorldLeaveEvent`, then `ClientWorldJoinEvent` |
+| `HudRenderCallback`, or a HUD element after vanilla's | `HudRenderEvent`, drawing on its `HudCanvas` |
+| `ItemTooltipCallback` | `ItemTooltipEvent` |
+| `KeyBindingHelper.registerKeyBinding` | `QKeyBinding.register`, from a client entrypoint; check `wasPressed()` each client tick |
+| Debug lines and boxes drawn in the world | `WorldOverlayEvent`, drawing on its `WorldOverlay` |
 
 Events hand over Quench's API types, such as `QPlayer` and `QBlockState`, which are Minecraft's own objects. A version-locked mod can cast them to Minecraft's classes; a mod that uses only the API keeps working across Minecraft releases.
 

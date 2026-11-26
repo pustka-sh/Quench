@@ -1,5 +1,7 @@
 {
   "block.examplemod.ruby_block": "Block of Ruby",
   "block.examplemod.ruby_lamp": "Ruby Lamp",
-  "entity.examplemod.ruby_marker": "Ruby Marker"
+  "entity.examplemod.ruby_marker": "Ruby Marker",
+  "key.category.examplemod.example": "Example Mod",
+  "key.examplemod.toggle_hud": "Show Example Mod's HUD line"
 }

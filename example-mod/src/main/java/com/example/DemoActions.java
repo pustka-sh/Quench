@@ -1,22 +1,32 @@
 package com.example;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import sh.pustka.quench.api.block.QBlock;
+import sh.pustka.quench.api.client.QClient;
 import sh.pustka.quench.api.block.QProperty;
 import sh.pustka.quench.api.entity.QPlayer;
 import sh.pustka.quench.api.world.QDirection;
@@ -44,6 +54,34 @@ final class DemoActions {
                 new BlockHitResult(Vec3.atCenterOf(blockPos), Direction.UP, blockPos, false));
         ExampleMod.LOGGER.info("Demo: {} used a ruby lamp: lit was {}, now {}, giving off light {}", player.name(), before,
                 world.blockState(pos).get(lit), world.blockState(pos).lightEmission());
+    }
+
+    /**
+     * Three seconds into a world: the ruby block's tooltip as Minecraft builds it, the key binding
+     * among Minecraft's in Controls, and a screenshot, as F2 takes, of the HUD line and the overlay.
+     */
+    static void checkRendering(QClient client) {
+        Minecraft minecraft = (Minecraft) client;
+        ItemStack ruby = new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("examplemod:ruby_block")));
+        List<String> lines = new ArrayList<>();
+        for (Component line : ruby.getTooltipLines(Item.TooltipContext.of(minecraft.level), minecraft.player, TooltipFlag.NORMAL)) {
+            lines.add(line.getString());
+        }
+        ExampleMod.LOGGER.info("Demo: the ruby block's tooltip reads {}", lines);
+        boolean listed = Arrays.stream(minecraft.options.keyMappings).anyMatch(mapping -> mapping.getName().equals("key.examplemod.toggle_hud"));
+        ExampleMod.LOGGER.info("Demo: the HUD key binding is {} Minecraft's key bindings", listed ? "among" : "missing from");
+        Screenshot.grab(minecraft, false);
+        // Then the player dies on the server, as /kill would, to see the death event for players
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        if (server != null && minecraft.player != null) {
+            UUID id = minecraft.player.getUUID();
+            server.execute(() -> {
+                ServerPlayer player = server.getPlayerList().getPlayer(id);
+                if (player != null) {
+                    player.kill(player.level());
+                }
+            });
+        }
     }
 
     /** Builds the creative menu's tabs, as opening it would, and shows where the example mod's items went. */

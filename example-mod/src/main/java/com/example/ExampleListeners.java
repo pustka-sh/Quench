@@ -1,16 +1,22 @@
 package com.example;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import sh.pustka.quench.api.Quench;
 import sh.pustka.quench.api.QId;
 import sh.pustka.quench.api.block.QBlock;
+import sh.pustka.quench.api.client.HudCanvas;
+import sh.pustka.quench.api.client.QClient;
 import sh.pustka.quench.api.event.Listen;
 import sh.pustka.quench.api.event.Priority;
 import sh.pustka.quench.api.event.client.ClientTickEvent;
 import sh.pustka.quench.api.event.client.ClientWorldJoinEvent;
 import sh.pustka.quench.api.event.client.ClientWorldLeaveEvent;
+import sh.pustka.quench.api.event.client.HudRenderEvent;
+import sh.pustka.quench.api.event.client.ItemTooltipEvent;
+import sh.pustka.quench.api.event.client.WorldOverlayEvent;
 import sh.pustka.quench.api.event.entity.EntityDeathEvent;
 import sh.pustka.quench.api.event.player.BlockBreakEvent;
 import sh.pustka.quench.api.event.player.BlockBrokenEvent;
@@ -38,6 +44,8 @@ public final class ExampleListeners {
     private static QBlock rubyBlock;
     private static int serverTicks;
     private static int clientTicks;
+    private static int demoTicks;
+    private static boolean showHud = true;
 
     private ExampleListeners() {
     }
@@ -113,6 +121,50 @@ public final class ExampleListeners {
     @Listen
     static void onClientTick(ClientTickEvent.End event) {
         clientTicks++;
+        if (ExampleClient.toggleHud != null && ExampleClient.toggleHud.wasPressed()) {
+            showHud = !showHud;
+        }
+        if (DEMO && event.client().world().isPresent() && ++demoTicks == 60) {
+            DemoActions.checkRendering(event.client());
+        }
+    }
+
+    /** A line in the top left corner, with the item the player holds: the G key shows or hides it. */
+    @Listen
+    static void onHud(HudRenderEvent event) {
+        if (!showHud) {
+            return;
+        }
+        HudCanvas canvas = event.canvas();
+        String text = "Example Mod: " + clientTicks + " client ticks";
+        canvas.fill(2, 2, 26 + canvas.textWidth(text), 22, 0x80000000);
+        event.client().player().ifPresent(player -> canvas.item(player.mainHandItem(), 4, 4));
+        canvas.text(text, 22, 8, 0xFFFFD700);
+    }
+
+    /** A box around each block two steps from the player, and a label above the player. */
+    @Listen
+    static void onWorldOverlay(WorldOverlayEvent event) {
+        if (!DEMO) {
+            return;
+        }
+        QClient.get().player().ifPresent(player -> {
+            QPos feet = player.blockPos();
+            for (QDirection direction : List.of(QDirection.NORTH, QDirection.SOUTH, QDirection.EAST, QDirection.WEST)) {
+                event.overlay().box(feet.relative(direction, 2), 0xFFFF55FF);
+            }
+            event.overlay().text("Example Mod's overlay", player.x(), player.y() + 2.6, player.z(), 0xFFFFD700);
+        });
+    }
+
+    @Listen
+    static void onTooltip(ItemTooltipEvent event) {
+        if (rubyBlock == null) {
+            rubyBlock = QBlock.of("examplemod:ruby_block");
+        }
+        if (event.stack().is(rubyBlock.item())) {
+            event.add("Too hard to break by hand", 0xE04050);
+        }
     }
 
     @Listen

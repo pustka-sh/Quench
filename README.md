@@ -4,7 +4,7 @@ Quench is a mod loader for Minecraft: Java Edition, built as an alternative to F
 
 Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its tooling compile against Mojang's jar directly, with no remapping step.
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, events for the server, players and the client, and blocks and items registered from data. Worker threads and rendering hooks come next.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, events for the server, players and the client, blocks and items registered from data, and hooks for the HUD, world overlays, tooltips and key bindings. Worker threads come next.
 
 ## At a glance
 
@@ -379,7 +379,7 @@ During development, `runClient` and `runServer` load the project being built as 
 
 `sh.pustka.quench.api` is meant to keep working across Minecraft releases. It never names Minecraft's classes, so a mod that uses only the API depends on `"quench-api": "0.1.x"` rather than on a Minecraft version, and shouldn't need a rebuild when Minecraft updates. Mods can still use Minecraft's classes and Mixins as well; Tongs then marks them as tied to one version (see [Build-time checks](#build-time-checks)).
 
-So far it has the types the rest of the API is built on, [events](#events), and [blocks and items as data](#blocks-items-and-entities) with behaviors. Worker threads and rendering hooks come next.
+So far it has the types the rest of the API is built on, [events](#events), [blocks and items as data](#blocks-items-and-entities) with behaviors, and [rendering hooks](#rendering-hooks). Worker threads, shared data and the tick profiler come next.
 
 | Type | What it is |
 | --- | --- |
@@ -392,6 +392,7 @@ So far it has the types the rest of the API is built on, [events](#events), and 
 | `QEntity`, `QLivingEntity`, `QPlayer`, `QHand` | Entities, ones with health, players, and their hands |
 | `QServer` | The dedicated server, or singleplayer's |
 | `QClient` | The game client, and the world and player it shows |
+| `HudCanvas`, `WorldOverlay`, `QKeyBinding` | Drawing on the HUD and in the world, and key bindings; see [Rendering hooks](#rendering-hooks) |
 
 ```java
 QBlock ruby = QBlock.of("examplemod:ruby_block");
@@ -442,6 +443,7 @@ public final class ExampleListeners {
 | `EntityDeathEvent` | A mob, animal or player dies, before its loot drops |
 | `ClientTickEvent.Start`, `.End` | Around each client tick, in menus too |
 | `ClientWorldJoinEvent`, `ClientWorldLeaveEvent` | The client gets a world or is done with one, including moving between dimensions |
+| `HudRenderEvent`, `WorldOverlayEvent`, `ItemTooltipEvent` | Drawing on the HUD and in the world, and adding to tooltips; see [Rendering hooks](#rendering-hooks) |
 
 Server events fire on singleplayer's built-in server too. Client events only fire on the client: their listeners aren't even loaded on a dedicated server.
 
@@ -456,6 +458,39 @@ Server events fire on singleplayer's built-in server too. Client events only fir
 The spec's event dispatch metric is 1M dispatches to 10 listeners with no allocation. `EventDispatchTest` binds 10 listeners as the game does and fires the server tick hook 1M times: 34.6 ns per dispatch, about 3.5 ns per listener, and 0 bytes allocated.
 
 The example mod listens to most of these. With `-Dexamplemod.demo=events`, a player joining breaks the block under them, then tries to break a ruby block by hand, which its listener cancels.
+
+### Rendering hooks
+
+The first rendering hooks are for the client's HUD, overlays in the world, tooltips and key bindings:
+
+```java
+@Listen
+static void onHud(HudRenderEvent event) {
+    HudCanvas canvas = event.canvas();
+    canvas.fill(2, 2, 120, 22, 0x80000000);
+    canvas.text("Example Mod", 22, 8, 0xFFFFD700);
+}
+
+@Listen
+static void onWorldOverlay(WorldOverlayEvent event) {
+    event.overlay().box(pos, 0xFFFF55FF);
+    event.overlay().text("Here", x, y, z, 0xFFFFD700);
+}
+
+@Listen
+static void onTooltip(ItemTooltipEvent event) {
+    if (event.stack().is(ruby)) {
+        event.add("Too hard to break by hand", 0xE04050);
+    }
+}
+```
+
+- **The HUD:** `HudRenderEvent` fires each frame after Minecraft's own HUD, except while F1 hides it or a world is loading. Its `HudCanvas` draws text, filled rectangles, items and sprites from the GUI's atlas, in the GUI's scaled pixels.
+- **The world:** `WorldOverlayEvent` fires each client tick in a world, and draws lines, block outlines and text in world coordinates. What it draws shows until the next tick's replaces it. Underneath, these are Minecraft 26.3's own gizmos, its debug drawing, which it draws every frame whether or not a debug screen is on.
+- **Tooltips:** `ItemTooltipEvent` adds lines to the end of an item's tooltip, in any color.
+- **Key bindings:** `QKeyBinding.register("key.examplemod.toggle_hud", 71, "examplemod:example")` from a client entrypoint adds a binding that players can change in Controls, under its own category. `wasPressed()` says whether it was pressed since it was last asked, and `isHeld()` whether it's down now. Keys are GLFW's key codes: 71 is G. The binding's name and its category, `key.category.examplemod.example`, are translated from the mod's language file.
+
+These are the client's alone: listeners to them aren't bound on a dedicated server, and `QKeyBinding.register` throws there. The example mod draws a line and the held item in the HUD corner, which its G key binding shows or hides, and adds a line to the ruby block's tooltip. With `-Dexamplemod.demo=events`, it also outlines blocks around the player and takes a screenshot after three seconds in a world.
 
 ### Blocks, items and entities
 
@@ -879,6 +914,7 @@ Today Quench makes these changes:
 - It makes 15 of Minecraft's classes, such as `BlockState` and `ServerLevel`, implement Quench's API types. That's all it does to them.
 - It fires Quench's events from the server's lifecycle and ticks, worlds' ticks, players joining and leaving, block breaking and use, item use, deaths, the client's ticks and its changes of world.
 - It registers mods' content files just before the built-in registries freeze, and puts their items in the creative menu's tabs.
+- It fires the HUD, world overlay and tooltip events on the client, and adds mods' key bindings to its options.
 - It registers its own content and runs `main` entrypoints just before the built-in registries freeze.
 - It runs the side's entrypoints after Minecraft's bootstrap.
 - It converts each chunk as it loads, for Anneal's block placeholders.

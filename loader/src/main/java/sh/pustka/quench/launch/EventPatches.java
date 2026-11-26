@@ -4,10 +4,13 @@ import static sh.pustka.quench.launch.GamePatches.atStart;
 import static sh.pustka.quench.launch.GamePatches.inMethod;
 import static sh.pustka.quench.launch.GamePatches.isCall;
 
+import java.lang.classfile.ClassTransform;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeTransform;
 import java.lang.classfile.Label;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
@@ -60,7 +63,53 @@ final class EventPatches {
                     code.invokestatic(CLIENT_HOOKS, "levelChanging", MethodTypeDesc.of(ConstantDescs.CD_void, clientLevel));
                     applied.run();
                 }))));
+        patches.add(hud());
+        patches.add(tooltips());
+        patches.add(keyBindings());
         return List.copyOf(patches);
+    }
+
+    /** At the end of {@code Hud.extractRenderState}, with whether F1 hid the HUD, which the hook doesn't draw under. */
+    private static ClassPatch hud() {
+        ClassDesc graphics = ClassDesc.of("net.minecraft.client.gui.GuiGraphicsExtractor");
+        ClassDesc delta = ClassDesc.of("net.minecraft.client.DeltaTracker");
+        return new ClassPatch("net.minecraft.client.gui.Hud", "fire the HUD render event",
+                applied -> inMethod("extractRenderState", "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V",
+                        beforeReturns(code -> {
+                            code.aload(0);
+                            code.getfield(ClassDesc.of("net.minecraft.client.gui.Hud"), "isHidden", ConstantDescs.CD_boolean);
+                            code.aload(1);
+                            code.aload(2);
+                            code.invokestatic(CLIENT_HOOKS, "hud", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_boolean, graphics, delta));
+                        }, applied)));
+    }
+
+    /** Before {@code ItemStack.getTooltipLines} returns: the hook takes its lines and returns them with listeners' added. */
+    private static ClassPatch tooltips() {
+        ClassDesc list = ClassDesc.of("java.util.List");
+        ClassDesc flag = ClassDesc.of("net.minecraft.world.item.TooltipFlag");
+        return new ClassPatch("net.minecraft.world.item.ItemStack", "fire the item tooltip event",
+                applied -> inMethod("getTooltipLines",
+                        "(Lnet/minecraft/world/item/Item$TooltipContext;Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/item/TooltipFlag;)Ljava/util/List;",
+                        beforeReturns(code -> {
+                            code.aload(0);
+                            code.aload(3);
+                            code.invokestatic(CLIENT_HOOKS, "tooltip", MethodTypeDesc.of(list, list, ITEM_STACK, flag));
+                        }, applied)));
+    }
+
+    /** {@code Options} keeps every key binding in a final array it makes as it's built: mods' are added before it's stored. */
+    private static ClassPatch keyBindings() {
+        ClassDesc mappings = ClassDesc.of("net.minecraft.client.KeyMapping").arrayType();
+        return new ClassPatch("net.minecraft.client.Options", "add mods' key bindings",
+                applied -> ClassTransform.transformingMethodBodies(method -> method.methodName().equalsString("<init>"), (code, element) -> {
+                    if (element instanceof FieldInstruction field && field.opcode() == Opcode.PUTFIELD
+                            && field.owner().asInternalName().equals("net/minecraft/client/Options") && field.name().equalsString("keyMappings")) {
+                        code.invokestatic(ClassDesc.of("sh.pustka.quench.impl.client.KeyBindings"), "withMods", MethodTypeDesc.of(mappings, mappings));
+                        applied.run();
+                    }
+                    code.with(element);
+                }));
     }
 
     static List<ClassPatch> server() {
@@ -123,7 +172,24 @@ final class EventPatches {
                 "fire the block use event"));
         patches.add(useHook("useItem", MethodTypeDesc.of(RESULT, SERVER_PLAYER, LEVEL, ITEM_STACK, HAND), "fire the item use event"));
         patches.add(entityDeath());
+        patches.add(playerDeath());
         return List.copyOf(patches);
+    }
+
+    /**
+     * {@code ServerPlayer.die} doesn't call {@code LivingEntity.die}, which it overrides, so a player's
+     * death on the server needs a hook of its own, at its start.
+     */
+    private static ClassPatch playerDeath() {
+        ClassDesc living = ClassDesc.of("net.minecraft.world.entity.LivingEntity");
+        ClassDesc source = ClassDesc.of("net.minecraft.world.damagesource.DamageSource");
+        return new ClassPatch("net.minecraft.server.level.ServerPlayer", "fire the entity death event for players",
+                applied -> inMethod("die", "(Lnet/minecraft/world/damagesource/DamageSource;)V", atStart(code -> {
+                    code.aload(0);
+                    code.aload(1);
+                    code.invokestatic(ENTITY_HOOKS, "dying", MethodTypeDesc.of(ConstantDescs.CD_void, living, source));
+                    applied.run();
+                })));
     }
 
     /**

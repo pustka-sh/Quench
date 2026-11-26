@@ -1,0 +1,18 @@
+package sh.pustka.quench.api.event.client;
+
+import sh.pustka.quench.api.event.Event;
+import sh.pustka.quench.api.item.QItemStack;
+
+/** An item's tooltip is being made, on the client: add lines to the end of it. */
+public interface ItemTooltipEvent extends Event {
+    QItemStack stack();
+
+    /** Whether advanced tooltips are on, with F3+H, which show ids and durability. */
+    boolean advanced();
+
+    /** Adds a gray line, as Minecraft writes most of its own. */
+    void add(String line);
+
+    /** Adds a line in an RGB color, such as {@code 0xFFAA00} for gold. */
+    void add(String line, int color);
+}
