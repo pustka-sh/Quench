@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "lit=false": {
+      "model": "rubies:block/ruby_lamp"
+    },
+    "lit=true": {
+      "model": "rubies:block/ruby_lamp_on"
+    }
+  }
+}

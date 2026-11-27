@@ -1,0 +1,57 @@
+{
+  "blocks": {
+    "ruby_block": {
+      "strength": [
+        5.0,
+        6.0
+      ],
+      "sound": "metal",
+      "color": "color_red",
+      "requiresTool": true,
+      "item": {
+        "tab": "minecraft:building_blocks",
+        "after": "minecraft:emerald_block"
+      }
+    },
+    "ruby_lamp": {
+      "copy": "minecraft:redstone_lamp",
+      "properties": {
+        "lit": "boolean"
+      },
+      "default": {
+        "lit": false
+      },
+      "light": {
+        "lit=true": 15
+      },
+      "behavior": "sh.pustka.rubies.RubyLamp",
+      "item": {
+        "tab": "minecraft:redstone_blocks",
+        "after": "minecraft:redstone_lamp"
+      }
+    }
+  },
+  "items": {
+    "ruby": {
+      "tab": "minecraft:ingredients",
+      "after": "minecraft:emerald"
+    },
+    "ruby_axe": {
+      "tool": {
+        "kind": "axe",
+        "material": {
+          "durability": 1200,
+          "speed": 9.0,
+          "attackDamageBonus": 3.5,
+          "enchantability": 15,
+          "incorrectFor": "minecraft:incorrect_for_diamond_tool",
+          "repairWith": "rubies:repairs_ruby_tools"
+        },
+        "damage": 5.0,
+        "speed": -3.0
+      },
+      "tab": "minecraft:tools_and_utilities",
+      "after": "minecraft:diamond_axe"
+    }
+  }
+}

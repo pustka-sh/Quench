@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "rubies",
+  "version": "1.0.0",
+  "name": "Rubies",
+  "environment": "*",
+  "content": "rubies.content.json",
+  "depends": {
+    "quench-api": "0.1.x"
+  }
+}

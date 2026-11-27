@@ -33,4 +33,9 @@ public interface QLivingEntity extends QEntity {
     default QItemStack offHandItem() {
         return EntityAdapter.offHandItem(this);
     }
+
+    /** Puts the stack in its hand, in place of what was there; an empty stack leaves the hand empty. */
+    default void setItemInHand(QHand hand, QItemStack stack) {
+        EntityAdapter.setItemInHand(this, hand, stack);
+    }
 }

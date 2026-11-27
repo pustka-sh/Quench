@@ -23,6 +23,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 | [`loader/`](loader) | The Quench loader (`sh.pustka.quench`): launch entries, game class loader and class patching |
 | [`tongs/`](tongs) | Tongs (`sh.pustka.tongs`), the Gradle plugin for Quench mods: sets up Minecraft, checks and runs the mod, and hot-reloads it |
 | [`example-mod/`](example-mod) | A test project that uses Tongs and runs the game through Quench |
+| [`mods/`](mods) | Real mods on Quench's API alone: [Rubies](mods/rubies), written for it; see [Mods on Quench](#mods-on-quench) |
 | [`template/`](template) | A mod to start from, as its own Gradle build: one Mixin, a CI workflow and a README; see [Starting a new mod](#starting-a-new-mod) |
 | [`bench/`](bench) | The benchmark: a harness, a probe agent, one launch profile per configuration it compares, and a generator for test mods. Published results are in [quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) |
 | [`docs/`](docs) | Guides: [porting a Fabric mod](docs/porting-from-fabric.md) |
@@ -707,6 +708,21 @@ Tongs' `processModMetadata` task checks a mod as it builds, so mistakes show up 
 The checked `quench.mod.json` is written to `build/tongs/mod/` and takes the place of the one in the resources, in the jar and in `runClient` and `runServer`. Quench reads only that file to find a mod's entrypoints and listeners, never the mod's classes: that's the spec's build-time index.
 
 The checks run in a worker process on the mod's own Java, 25 for Minecraft 26.x, which Quench's classes and the JDK's Class-File API need. Gradle keeps that process for later builds.
+
+## Mods on Quench
+
+[`mods/`](mods) holds real mods that use only Quench's API, so they keep working across Minecraft releases. Tongs finds nothing of Minecraft's in them, and doesn't tie them to a Minecraft version.
+
+### Rubies
+
+[`mods/rubies`](mods/rubies) is written for Quench: rubies, a block of ruby, a ruby lamp, and a ruby axe that fells whole trees.
+
+- **Mostly data:** its blocks and items are in [`rubies.content.json`](mods/rubies/src/main/resources/rubies.content.json), the axe with a tool material of the mod's own, and its recipes, loot tables and tags are data files. Its code is the lamp's behavior and two listeners.
+- **The lamp:** right-clicking it turns it on or off, with light 15 while it's lit.
+- **The axe:** breaking a log with it breaks every log of the same kind joined to it, as long as at least 4 leaves that grew there touch them. A house of logs stays standing. A worker thread finds the tree in a snapshot of the blocks around it, and the server thread breaks its logs. Each log wears the axe by one use, for as long as the player still holds it.
+- **Recipes:** 8 redstone around a diamond make 2 rubies, 9 rubies make a block, and 4 rubies around a redstone lamp make a ruby lamp. The axe is crafted as vanilla's are.
+
+`./gradlew :mods:rubies:runClient` plays with it. With `-Drubies.demo=fell`, each player who joins gets a ruby axe, breaks the nearest tree's trunk with it, and finds a lit ruby lamp and a block of ruby beside them. In the test run, Dev broke a birch log, and the axe felled the 5 logs above it.
 
 ## World safety: Anneal
 

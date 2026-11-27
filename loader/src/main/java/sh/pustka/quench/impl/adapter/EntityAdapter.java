@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -12,6 +13,7 @@ import net.minecraft.world.entity.player.Player;
 
 import sh.pustka.quench.api.QId;
 import sh.pustka.quench.api.entity.QEntity;
+import sh.pustka.quench.api.entity.QHand;
 import sh.pustka.quench.api.entity.QLivingEntity;
 import sh.pustka.quench.api.item.QItemStack;
 import sh.pustka.quench.api.world.QPos;
@@ -92,6 +94,10 @@ public final class EntityAdapter {
 
     public static QItemStack offHandItem(QLivingEntity entity) {
         return ItemStackAdapter.api(vanilla(entity).getOffhandItem());
+    }
+
+    public static void setItemInHand(QLivingEntity entity, QHand hand, QItemStack stack) {
+        vanilla(entity).setItemInHand(hand == QHand.MAIN_HAND ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND, ItemStackAdapter.vanilla(stack));
     }
 
     public static boolean hasEffect(QLivingEntity entity, QId effect) {

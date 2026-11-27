@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "#": "rubies:ruby",
+    "L": "minecraft:redstone_lamp"
+  },
+  "pattern": [
+    " # ",
+    "#L#",
+    " # "
+  ],
+  "result": {
+    "id": "rubies:ruby_lamp"
+  }
+}
