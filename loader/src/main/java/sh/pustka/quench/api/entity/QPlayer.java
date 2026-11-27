@@ -1,5 +1,6 @@
 package sh.pustka.quench.api.entity;
 
+import sh.pustka.quench.api.item.QFood;
 import sh.pustka.quench.api.world.QPos;
 import sh.pustka.quench.impl.adapter.PlayerAdapter;
 
@@ -38,6 +39,14 @@ public interface QPlayer extends QLivingEntity {
      */
     default float exhaustion() {
         return PlayerAdapter.exhaustion(this);
+    }
+
+    /**
+     * Whether they can eat the food now: while they're hungry, at any time for food that can always
+     * be eaten, and always in creative mode.
+     */
+    default boolean canEat(QFood food) {
+        return PlayerAdapter.canEat(this, food);
     }
 
     /** Shows them a line in chat. On the client, only for the player using it. */

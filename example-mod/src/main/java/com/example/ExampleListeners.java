@@ -68,6 +68,16 @@ public final class ExampleListeners {
         ExampleMod.LOGGER.info("Example Mod saw the server start: {} dimensions, the first {}; {} x{} stacks to {}; Quench.server() {}",
                 count(event.server().worlds()), event.server().overworld().dimension(), diamonds.item().id(), diamonds.count(),
                 diamonds.item().maxStackSize(), Quench.server().isPresent() ? "has it" : "is empty");
+        QServerWorld overworld = event.server().overworld();
+        ExampleMod.LOGGER.info("The overworld is {}{}; health comes back by itself: {}; random tick speed {}", overworld.difficulty(),
+                overworld.isHardcore() ? ", hardcore" : "", event.server().booleanRule(QId.of("minecraft", "natural_health_regeneration")),
+                event.server().intRule(QId.of("minecraft", "random_tick_speed")));
+        for (String food : List.of("minecraft:golden_apple", "minecraft:rotten_flesh", "minecraft:cooked_beef", "minecraft:stick")) {
+            ExampleMod.LOGGER.info("Eating {}: {}", food, QItemStack.of(QItem.of(food), 1).food()
+                    .map(values -> values.nutrition() + " food, " + values.saturation() + " saturation" + (values.canAlwaysEat() ? ", any time" : "")
+                            + (values.isHarmful() ? ", harmful" : "") + ", effects " + values.effects())
+                    .orElse("it isn't food"));
+        }
     }
 
     @Listen
@@ -91,6 +101,9 @@ public final class ExampleListeners {
         ExampleMod.LOGGER.info("{} joined at ({}, {}, {})", event.player().name(), event.player().blockPos().x(), event.player().blockPos().y(),
                 event.player().blockPos().z());
         ExampleMessages.greet(event.player());
+        QItemStack.of(QItem.of("minecraft:cooked_beef"), 1).food().ifPresent(beef -> ExampleMod.LOGGER.info(
+                "{} can eat cooked beef: {}; has regeneration: {}", event.player().name(), event.player().canEat(beef),
+                event.player().hasEffect(QId.of("minecraft", "regeneration"))));
         if (DEMO) {
             QPos below = event.player().blockPos().below();
             ExampleMod.LOGGER.info("Demo: {} breaks the {} under them: {}", event.player().name(), event.player().world().blockState(below).block().id(),

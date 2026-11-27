@@ -9,6 +9,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.food.FoodData;
 
 import sh.pustka.quench.api.entity.QPlayer;
+import sh.pustka.quench.api.item.QFood;
 import sh.pustka.quench.api.world.QPos;
 
 /** Players are Minecraft's {@code Player}s: {@code ServerPlayer} on the server, its client players on the client. */
@@ -69,5 +70,9 @@ public final class PlayerAdapter {
             throw new IllegalStateException("Only the server can break blocks for a player; this is " + name(player) + " on the client");
         }
         return serverPlayer.gameMode.destroyBlock(PosAdapter.vanilla(pos));
+    }
+
+    public static boolean canEat(QPlayer player, QFood food) {
+        return vanilla(player).canEat(food.canAlwaysEat());
     }
 }

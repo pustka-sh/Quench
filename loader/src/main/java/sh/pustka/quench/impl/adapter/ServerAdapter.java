@@ -3,9 +3,12 @@ package sh.pustka.quench.impl.adapter;
 import java.util.List;
 import java.util.Optional;
 
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.gamerules.GameRule;
 
 import sh.pustka.quench.api.QId;
 import sh.pustka.quench.api.entity.QPlayer;
@@ -63,5 +66,26 @@ public final class ServerAdapter {
 
     public static void execute(QServer server, Runnable task) {
         vanilla(server).execute(task);
+    }
+
+    public static boolean booleanRule(QServer server, QId rule) {
+        return rule(server, rule, Boolean.class, "on or off");
+    }
+
+    public static int intRule(QServer server, QId rule) {
+        return rule(server, rule, Integer.class, "a number");
+    }
+
+    /** 26.3's game rules are registered by id, and each knows its type by its default value's. */
+    private static <T> T rule(QServer server, QId id, Class<T> type, String kind) {
+        Optional<Holder.Reference<GameRule<?>>> rule = BuiltInRegistries.GAME_RULE.get(IdAdapter.vanilla(id));
+        if (rule.isEmpty()) {
+            throw new IllegalArgumentException("There's no game rule " + id);
+        }
+        GameRule<?> gameRule = rule.get().value();
+        if (gameRule.valueClass() != type) {
+            throw new IllegalArgumentException("The game rule " + id + " isn't " + kind);
+        }
+        return type.cast(vanilla(server).getGameRules().get(gameRule));
     }
 }

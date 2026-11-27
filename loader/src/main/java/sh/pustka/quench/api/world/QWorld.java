@@ -50,6 +50,16 @@ public interface QWorld {
         return WorldAdapter.skyLight(this, pos);
     }
 
+    /** How hard the world is. */
+    default QDifficulty difficulty() {
+        return WorldAdapter.difficulty(this);
+    }
+
+    /** Whether the world is hardcore: one life, and hard difficulty for good. */
+    default boolean isHardcore() {
+        return WorldAdapter.isHardcore(this);
+    }
+
     /** How many ticks this world has run, counting up even while the time of day is changed. */
     default long gameTime() {
         return WorldAdapter.gameTime(this);

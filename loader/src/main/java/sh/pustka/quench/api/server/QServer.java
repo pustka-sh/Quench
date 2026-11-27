@@ -29,6 +29,25 @@ public interface QServer {
         return ServerAdapter.players(this);
     }
 
+    /**
+     * A game rule that's on or off, such as {@code minecraft:natural_health_regeneration}, as
+     * {@code /gamerule} sets it. Every dimension shares the server's rules.
+     *
+     * @throws IllegalArgumentException for a rule there isn't, or one that's a number
+     */
+    default boolean booleanRule(QId rule) {
+        return ServerAdapter.booleanRule(this, rule);
+    }
+
+    /**
+     * A game rule that's a number, such as {@code minecraft:random_tick_speed}.
+     *
+     * @throws IllegalArgumentException for a rule there isn't, or one that's on or off
+     */
+    default int intRule(QId rule) {
+        return ServerAdapter.intRule(this, rule);
+    }
+
     /** How many ticks the server has run since it started. */
     default int tickCount() {
         return ServerAdapter.tickCount(this);

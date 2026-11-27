@@ -1,5 +1,7 @@
 package sh.pustka.quench.api.item;
 
+import java.util.Optional;
+
 import sh.pustka.quench.api.QTag;
 import sh.pustka.quench.api.entity.QLivingEntity;
 import sh.pustka.quench.impl.adapter.ItemStackAdapter;
@@ -57,6 +59,11 @@ public interface QItemStack {
      */
     default void damage(int amount, QLivingEntity holder) {
         ItemStackAdapter.hurt(this, amount, holder);
+    }
+
+    /** What eating it does, for food; empty for anything that can't be eaten. */
+    default Optional<QFood> food() {
+        return ItemStackAdapter.food(this);
     }
 
     /** A separate stack with the same item, count and details. */

@@ -11,6 +11,7 @@ import sh.pustka.quench.api.QId;
 import sh.pustka.quench.api.block.QBlockState;
 import sh.pustka.quench.api.entity.QPlayer;
 import sh.pustka.quench.api.server.QServer;
+import sh.pustka.quench.api.world.QDifficulty;
 import sh.pustka.quench.api.world.QPos;
 import sh.pustka.quench.api.world.QServerWorld;
 import sh.pustka.quench.api.world.QWorld;
@@ -72,5 +73,18 @@ public final class WorldAdapter {
 
     public static boolean breakBlock(QServerWorld world, QPos pos, boolean drops) {
         return vanilla(world).destroyBlock(PosAdapter.vanilla(pos), drops);
+    }
+
+    public static QDifficulty difficulty(QWorld world) {
+        return switch (vanilla(world).getDifficulty()) {
+            case PEACEFUL -> QDifficulty.PEACEFUL;
+            case EASY -> QDifficulty.EASY;
+            case NORMAL -> QDifficulty.NORMAL;
+            case HARD -> QDifficulty.HARD;
+        };
+    }
+
+    public static boolean isHardcore(QWorld world) {
+        return vanilla(world).getLevelData().isHardcore();
     }
 }

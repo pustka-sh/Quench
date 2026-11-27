@@ -386,21 +386,27 @@ So far it has the types the rest of the API is built on, [events](#events), [blo
 | `Quench` | Quench's and Minecraft's versions, the side, the running server, the loaded mods, and the game and `config` folders |
 | `QId`, `QTag` | Ids such as `minecraft:stone`, and block and item tags such as `minecraft:logs` |
 | `QBlock`, `QBlockState`, `QProperty` | Kinds of block, blocks as placed, and the properties their states vary by |
-| `QItem`, `QItemStack` | Kinds of item, and stacks of them |
+| `QItem`, `QItemStack`, `QFood` | Kinds of item, stacks of them, and what eating one does: its food, saturation and effects |
 | `QPos`, `QMutablePos`, `QDirection` | Block positions, and the six directions |
-| `QWorld`, `QServerWorld` | A dimension as the client or the server sees it; the server's can be changed |
-| `QEntity`, `QLivingEntity`, `QPlayer`, `QHand` | Entities, ones with health, players, and their hands |
-| `QServer` | The dedicated server, or singleplayer's |
+| `QWorld`, `QServerWorld`, `QDifficulty` | A dimension as the client or the server sees it, with its difficulty; the server's can be changed |
+| `QEntity`, `QLivingEntity`, `QPlayer`, `QHand` | Entities, ones with health and effects, players with their food, and their hands |
+| `QServer` | The dedicated server, or singleplayer's, and its game rules |
 | `QClient` | The game client, and the world and player it shows |
 | `HudCanvas`, `WorldOverlay`, `QKeyBinding` | Drawing on the HUD and in the world, and key bindings; see [Rendering hooks](#rendering-hooks) |
 | `Workers`, `Job`, `WorldSnapshot` | Work on worker threads, handed back to the server or client thread; see [Worker threads](#worker-threads) |
 | `SharedData`, `Interner` | One copy of equal immutable values; see [Shared data](#shared-data) |
+| `MessageType` | Messages between the server and its clients; see [Messages](#messages) |
 
 ```java
 QBlock ruby = QBlock.of("examplemod:ruby_block");
 QBlockState lamp = QBlock.of("minecraft:redstone_lamp").defaultState();
 QProperty<?> lit = QProperty.of(lamp.block(), "lit").orElseThrow();
 lamp.cycle(lit).get(lit); // true
+
+QFood apple = QItemStack.of(QItem.of("minecraft:golden_apple"), 1).food().orElseThrow();
+apple.nutrition();           // 4, and 9.6 saturation, with regeneration II for 5 s and absorption
+player.canEat(apple);        // true: golden apples can be eaten with a full food bar
+server.booleanRule(QId.of("minecraft", "natural_health_regeneration"));   // true, as /gamerule has it
 ```
 
 - **No wrappers:** Quench's patches make Minecraft's own classes implement these interfaces. A `QBlockState` is Minecraft's `BlockState`, and a `QPos` its `BlockPos`, so they cost nothing to pass around and compare with `==` or `equals` as Minecraft's do.
