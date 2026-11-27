@@ -15,13 +15,14 @@ This guide covers Quench 0.1.0-alpha.1 on Minecraft 26.3.
 | Fabric API events (`ServerTickEvents`, `UseBlockCallback`, …) | Quench's own events, on `main` and in the next release; see [Events](#events). Ones Quench doesn't have yet need a Mixin into the vanilla method the event wraps |
 | Fabric API registries and helpers (`FabricBlockSettings`, item groups) | Blocks and items as data in a content file, with item group placement and behavior classes, on `main` and in the next release; see the README's [Blocks, items and entities](../README.md#blocks-items-and-entities). Vanilla's registries still work too |
 | Fabric API's HUD callback, tooltip callback and key binding helper | `HudRenderEvent`, `ItemTooltipEvent` and `QKeyBinding`, on `main` and in the next release; see [Events](#events) |
-| Fabric API networking, and its other rendering APIs | **No equivalent yet.** Use vanilla's own classes or a Mixin |
+| Fabric API networking (`PayloadTypeRegistry`, `ServerPlayNetworking`, `ClientPlayNetworking`) | `MessageType`, declared with a writer and a reader instead of a payload codec, then `send`, `sendToServer`, `onClient` and `onServer`, on `main` and in the next release; see the README's [Messages](../README.md#messages) |
+| Fabric API's other rendering APIs | **No equivalent yet.** Use vanilla's own classes or a Mixin |
 | Fabric's `FabricLoader.getInstance()` (config dir, mod list, environment) | `sh.pustka.quench.api.Quench`: `configDir()`, `mods()`, `isLoaded(id)`, `side()`, on `main` and in the next release |
 | Access wideners | Not supported. Use Mixin accessors and invokers |
 | MixinExtras (`@WrapOperation`, `@ModifyExpressionValue`, …) | Not bundled with Quench, unlike Fabric Loader. Rewrite those injectors with plain Mixin |
 | Jar-in-jar dependencies | Not supported. Shade small libraries |
 
-So a mod that is mostly Mixins plus vanilla registration ports almost line for line. A mod built on Fabric API events, networking or rendering hooks waits for Quench's own API (milestone 5), or moves those parts into Mixins.
+So a mod that is mostly Mixins plus vanilla registration ports almost line for line. A mod built on Fabric API's events, networking or HUD hooks moves those parts to Quench's own API, on `main` and in the next release, or into Mixins where the API has nothing yet.
 
 ## Steps
 

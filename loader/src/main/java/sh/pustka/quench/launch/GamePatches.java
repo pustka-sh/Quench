@@ -59,6 +59,7 @@ final class GamePatches {
         List<ClassPatch> patches = new ArrayList<>(ApiInjections.patches());
         // Before Anneal's: code each adds at a method's start goes first, so the backup runs before listeners
         patches.addAll(EventPatches.client());
+        patches.addAll(MessagePatches.client());
         patches.addAll(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands(), creativeTabs()));
         patches.addAll(crashReports());
         patches.add(crashWindow());
@@ -543,6 +544,7 @@ final class GamePatches {
     static List<ClassPatch> server() {
         List<ClassPatch> patches = new ArrayList<>(ApiInjections.patches());
         patches.addAll(EventPatches.server());
+        patches.addAll(MessagePatches.server());
         patches.addAll(List.of(modRegistration(), modEntrypoints(), modEntityTypes(), modPacks(), quenchCommands()));
         patches.addAll(crashReports());
         patches.addAll(anneal());

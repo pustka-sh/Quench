@@ -82,6 +82,7 @@ public final class ExampleListeners {
         event.player().sendMessage("Example Mod says hello, " + event.player().name() + ", through Quench's events");
         ExampleMod.LOGGER.info("{} joined at ({}, {}, {})", event.player().name(), event.player().blockPos().x(), event.player().blockPos().y(),
                 event.player().blockPos().z());
+        ExampleMessages.greet(event.player());
         if (DEMO) {
             QPos below = event.player().blockPos().below();
             ExampleMod.LOGGER.info("Demo: {} breaks the {} under them: {}", event.player().name(), event.player().world().blockState(below).block().id(),

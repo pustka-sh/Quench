@@ -11,6 +11,7 @@ public final class ExampleClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         toggleHud = QKeyBinding.register("key.examplemod.toggle_hud", 71, "examplemod:example");
+        ExampleMessages.registerClient();
         ExampleMod.LOGGER.info("Example Mod's client side is ready");
     }
 }

@@ -4,7 +4,7 @@ Quench is a mod loader for Minecraft: Java Edition, built as an alternative to F
 
 Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its tooling compile against Mojang's jar directly, with no remapping step.
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, events for the server, players and the client, blocks and items registered from data, hooks for the HUD, world overlays, tooltips and key bindings, worker threads with world snapshots, and shared-data interners. `/quench profile` shows how much of each tick and frame every mod takes.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, events for the server, players and the client, blocks and items registered from data, hooks for the HUD, world overlays, tooltips and key bindings, worker threads with world snapshots, shared-data interners, and messages between the server and its clients. `/quench profile` shows how much of each tick and frame every mod takes.
 
 ## At a glance
 
@@ -379,7 +379,7 @@ During development, `runClient` and `runServer` load the project being built as 
 
 `sh.pustka.quench.api` is meant to keep working across Minecraft releases. It never names Minecraft's classes, so a mod that uses only the API depends on `"quench-api": "0.1.x"` rather than on a Minecraft version, and shouldn't need a rebuild when Minecraft updates. Mods can still use Minecraft's classes and Mixins as well; Tongs then marks them as tied to one version (see [Build-time checks](#build-time-checks)).
 
-So far it has the types the rest of the API is built on, [events](#events), [blocks and items as data](#blocks-items-and-entities) with behaviors, [rendering hooks](#rendering-hooks), [worker threads](#worker-threads) and [shared data](#shared-data). The [tick profiler](#tick-profiler) times what each mod's listeners, blocks, items and jobs take.
+So far it has the types the rest of the API is built on, [events](#events), [blocks and items as data](#blocks-items-and-entities) with behaviors, [rendering hooks](#rendering-hooks), [worker threads](#worker-threads), [shared data](#shared-data) and [messages](#messages). The [tick profiler](#tick-profiler) times what each mod's listeners, blocks, items and jobs take.
 
 | Type | What it is |
 | --- | --- |
@@ -523,6 +523,28 @@ shape = SHAPES.intern(shape);
 - **Interners:** a weak one keeps a value only while something else uses it, for values that come and go; a strong one keeps every value, for a fixed set. Values must be immutable and compare by what they hold, as records do. Both are safe from any thread.
 - **Shared by every mod:** `SharedData.list`, `map` and `string` give the one unmodifiable copy with those contents, the same one any other mod gets.
 - **Counted:** each interner belongs to the mod that made it, with how many values it holds and how many copies it saved, for the [tick profiler](#tick-profiler)'s report.
+
+### Messages
+
+Mods send their own messages between the server and its players' clients, for what Minecraft doesn't send by itself. Each kind is a `MessageType`, declared as the mod starts, with how a message is written and read back:
+
+```java
+record Greeting(String text, QPos pos) {}
+
+static final MessageType<Greeting> GREETING = MessageType.of(QId.of("examplemod", "greeting"),
+        (message, out) -> out.writeString(message.text()).writePos(message.pos()),
+        in -> new Greeting(in.readString(), in.readPos()));
+
+GREETING.onClient(greeting -> show(greeting.text()));        // in the client's entrypoint
+GREETING.send(player, new Greeting("Welcome", player.blockPos()));   // on the server
+```
+
+- **Both ways:** `send(player, message)` from the server and `sendToServer(message)` from a client, from any thread. `onClient` and `onServer` say what each side does with them, on its main thread.
+- **Written as they're sent:** on the sending thread, so a message holds what was true then. The other side reads it on its main thread, just before its handler gets it. Values can be booleans, bytes, ints, longs, floats, doubles, text, ids, positions, UUIDs and byte arrays.
+- **Through Minecraft's own networking:** each message is one of Minecraft's custom payloads, under its type's id. A client or a server without the type drops the message, as vanilla ones do, so sending to them costs only the bytes.
+- **Limits and failures:** up to 1 MiB from the server and 32 KiB from a client, as Minecraft allows. A message that can't be read, or whose handler throws, is logged naming the mod and dropped, so a player's message never stops the server.
+
+The example mod's server greets each player who joins with where they are, and the player's client thanks it back. In its test run, a client joined the dedicated server over a real connection: it read "Welcome, Dev", at (-361, 65, 361) in minecraft:overworld, on its render thread, and the server got the thanks on its own thread.
 
 ### Blocks, items and entities
 
@@ -979,6 +1001,7 @@ Today Quench makes these changes:
 - It lets Anneal swap a saved entity's data before the entity is created, for its entity placeholders.
 - It checks a world's mod list before the world loads, for Anneal's backups.
 - It adds Quench's own commands, such as `/quench leftovers` and `/quench profile`.
+- It finds mods' message types by id in Minecraft's payload codec, and hands their messages to each side's handler.
 - It loads mods' assets and data as built-in packs.
 - It lets the atlas cache record each sprite as it's made, and build atlases from its cache.
 - It lets the model cache answer block model parsing, block grouping and geometry baking, and save what the game made.

@@ -48,6 +48,7 @@ public final class ExampleMod implements ModInitializer {
         LOGGER.info("Registered examplemod:ruby_marker");
 
         useQuenchsApi();
+        ExampleMessages.register();
     }
 
     /**
