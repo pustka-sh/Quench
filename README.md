@@ -451,7 +451,8 @@ public final class ExampleListeners {
 | `EntityDeathEvent` | A mob, animal or player dies, before its loot drops |
 | `ClientTickEvent.Start`, `.End` | Around each client tick, in menus too |
 | `ClientWorldJoinEvent`, `ClientWorldLeaveEvent` | The client gets a world or is done with one, including moving between dimensions |
-| `HudRenderEvent`, `WorldOverlayEvent`, `ItemTooltipEvent` | Drawing on the HUD and in the world, and adding to tooltips; see [Rendering hooks](#rendering-hooks) |
+| `ClientSectionChangeEvent` | A 16-block section of the client's world changed: a block in it or next to it, its light, or its chunk arriving. Often while chunks load, so listeners note the section and redo their work later |
+| `HudRenderEvent`, `HudBarEvent`, `WorldOverlayEvent`, `ItemTooltipEvent` | Drawing on the HUD, by its status bars and in the world, and adding to tooltips; see [Rendering hooks](#rendering-hooks) |
 
 Server events fire on singleplayer's built-in server too. Client events only fire on the client: their listeners aren't even loaded on a dedicated server.
 
@@ -529,12 +530,18 @@ Workers.submit(() -> countSolid(area))          // on a worker thread
        .thenOnMain(count -> player.sendMessage(count + " blocks around you"));   // back on the server thread
 ```
 
-- **Snapshots:** `QWorld.snapshot(from, to)` copies the blocks and light of the area's 16-block sections, as Minecraft keeps them packed, so it's quick; any thread can read the copy. It copies only chunks already loaded, never loading any, and it's taken on the world's own thread.
+- **Snapshots:** `QWorld.snapshot(from, to)` copies the blocks, light and biomes of the area's 16-block sections, as Minecraft keeps them packed, so it's quick; any thread can read the copy. It copies only chunks already loaded, never loading any, and it's taken on the world's own thread.
+- **Minecraft's own rules on a worker:** a snapshot answers with Minecraft's rules, run on the copy:
+  - how tall a block's collision shape is, and how tall it's outlined;
+  - whether a mob of a given type could stand on a block to spawn, such as a zombie, which can't on glass, leaves or a bottom slab;
+  - the biome, blended where biomes meet as Minecraft blends them.
+
+  With `QBlockState.hasFluid()` and `isPowerSource()`, that's what working out where mobs can spawn takes.
 - **Handing back:** `thenOnMain` runs on the thread that submitted the job, the server's or the client's, at its next chance. `onFailure` gets what a job threw; without one, the failure is logged naming the mod, and the game carries on. `cancel()` stops a job, and its callbacks don't run.
 - **The pool:** half as many threads as the machine has cores, at least one, below the game's own threads' priority; `-Dquench.workers=N` sets how many. It starts with the first job, so a game where no mod submits any has no worker threads.
 - **Counted:** each job's time counts toward the mod that submitted it, for the [tick profiler](#tick-profiler).
 
-The example mod's demo counts the blocks around a player who joins, on a worker. In its test run, the 35,937 blocks were counted on `Quench Worker-1`, and the player was told 22,228 were solid from the server thread.
+The example mod's demo counts the blocks around a player who joins, on a worker, and the dark places a zombie could spawn. In its test run, the 35,937 blocks were counted on `Quench Worker-1`, and the player was told 22,228 were solid from the server thread. The snapshot found the biome to be `minecraft:forest`, as the world itself does.
 
 ### Shared data
 
@@ -1015,7 +1022,7 @@ With both caches, the shaders are again the last part of the reload to be ready,
 
 Today Quench makes these changes:
 - It makes 15 of Minecraft's classes, such as `BlockState` and `ServerLevel`, implement Quench's API types. That's all it does to them.
-- It fires Quench's events from the server's lifecycle and ticks, worlds' ticks, players joining and leaving, block breaking and use, item use, deaths, the client's ticks and its changes of world.
+- It fires Quench's events from the server's lifecycle and ticks, worlds' ticks, players joining and leaving, block breaking and use, item use, deaths, the client's ticks, its changes of world, and changes to its world's sections.
 - It registers mods' content files just before the built-in registries freeze, and puts their items in the creative menu's tabs.
 - It fires the HUD, status bar, world overlay and tooltip events on the client, draws mods' tooltip images, and adds mods' key bindings to its options.
 - It registers its own content and runs `main` entrypoints just before the built-in registries freeze.

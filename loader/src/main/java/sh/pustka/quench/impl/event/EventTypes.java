@@ -7,6 +7,7 @@ import java.util.function.Supplier;
 
 import sh.pustka.quench.api.event.Cancellable;
 import sh.pustka.quench.api.event.Event;
+import sh.pustka.quench.api.event.client.ClientSectionChangeEvent;
 import sh.pustka.quench.api.event.client.ClientTickEvent;
 import sh.pustka.quench.api.event.client.ClientWorldJoinEvent;
 import sh.pustka.quench.api.event.client.ClientWorldLeaveEvent;
@@ -67,6 +68,7 @@ public final class EventTypes {
         client(ClientTickEvent.End.class, ClientEvents.TickEnd::new, d -> ClientHooks.tickEnd = d);
         client(ClientWorldJoinEvent.class, ClientEvents.Join::new, d -> ClientHooks.join = d);
         client(ClientWorldLeaveEvent.class, ClientEvents.Leave::new, d -> ClientHooks.leave = d);
+        client(ClientSectionChangeEvent.class, ClientEvents.SectionChange::new, d -> ClientHooks.sectionChange = d);
         client(HudRenderEvent.class, ClientEvents.Hud::new, d -> ClientHooks.hud = d);
         client(HudBarEvent.Pre.class, ClientEvents.HudBar.Pre::new, d -> ClientHooks.hudBarPre = d);
         client(HudBarEvent.Post.class, ClientEvents.HudBar.Post::new, d -> ClientHooks.hudBarPost = d);

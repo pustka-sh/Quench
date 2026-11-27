@@ -63,12 +63,29 @@ final class EventPatches {
                     code.invokestatic(CLIENT_HOOKS, "levelChanging", MethodTypeDesc.of(ConstantDescs.CD_void, clientLevel));
                     applied.run();
                 }))));
+        patches.add(sectionChanges());
         patches.add(hud());
         patches.addAll(hudBars());
         patches.add(tooltips());
         patches.add(tooltipImages());
         patches.add(keyBindings());
         return List.copyOf(patches);
+    }
+
+    /**
+     * At the start of the private {@code LevelExtractor.setSectionDirty(x, y, z, playerChanged)}, which
+     * block changes, light updates and arriving chunks all go through to have sections drawn again.
+     */
+    private static ClassPatch sectionChanges() {
+        return new ClassPatch("net.minecraft.client.renderer.extract.LevelExtractor", "fire the client section change event",
+                applied -> inMethod("setSectionDirty", "(IIIZ)V", atStart(code -> {
+                    code.iload(1);
+                    code.iload(2);
+                    code.iload(3);
+                    code.invokestatic(CLIENT_HOOKS, "sectionChanged", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_int, ConstantDescs.CD_int,
+                            ConstantDescs.CD_int));
+                    applied.run();
+                })));
     }
 
     /** At the end of {@code Hud.extractRenderState}, with whether F1 hid the HUD, which the hook doesn't draw under. */

@@ -31,6 +31,7 @@ public final class ClientHooks {
     static volatile Dispatcher<ClientEvents.Tooltip> tooltip;
     static volatile Dispatcher<ClientEvents.HudBar.Pre> hudBarPre;
     static volatile Dispatcher<ClientEvents.HudBar.Post> hudBarPost;
+    static volatile Dispatcher<ClientEvents.SectionChange> sectionChange;
     /** A status bar is 10 icons, 9 pixels wide and 8 apart. */
     private static final int BAR_WIDTH = 81;
     private static final int ONE_ROW = 10;
@@ -188,6 +189,24 @@ public final class ClientHooks {
         } finally {
             event.added.clear();
         }
+    }
+
+    /**
+     * At the start of {@code LevelExtractor.setSectionDirty}, which every block change, light update and
+     * chunk arriving goes through to have the section drawn again.
+     */
+    public static void sectionChanged(int sectionX, int sectionY, int sectionZ) {
+        Dispatcher<ClientEvents.SectionChange> dispatcher = sectionChange;
+        ClientLevel level;
+        if (dispatcher == null || (level = Minecraft.getInstance().level) == null) {
+            return;
+        }
+        ClientEvents.SectionChange event = dispatcher.acquire();
+        event.world = (QWorld) (Object) level;
+        event.sectionX = sectionX;
+        event.sectionY = sectionY;
+        event.sectionZ = sectionZ;
+        dispatcher.fire(event);
     }
 
     /**

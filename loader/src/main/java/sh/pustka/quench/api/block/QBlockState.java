@@ -34,6 +34,16 @@ public interface QBlockState {
         return BlockStateAdapter.lightEmission(this);
     }
 
+    /** Whether it holds a fluid: water, lava, or a block that's waterlogged. */
+    default boolean hasFluid() {
+        return BlockStateAdapter.hasFluid(this);
+    }
+
+    /** Whether it can give off redstone power, as a lever, a button, a redstone torch or redstone dust can. */
+    default boolean isPowerSource() {
+        return BlockStateAdapter.isPowerSource(this);
+    }
+
     /** Whether its block has the property. */
     default boolean has(QProperty<?> property) {
         return BlockStateAdapter.has(this, property);

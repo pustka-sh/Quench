@@ -40,6 +40,14 @@ public final class BlockStateAdapter {
         return vanilla(state).getLightEmission();
     }
 
+    public static boolean hasFluid(QBlockState state) {
+        return !vanilla(state).getFluidState().isEmpty();
+    }
+
+    public static boolean isPowerSource(QBlockState state) {
+        return vanilla(state).isSignalSource();
+    }
+
     public static boolean has(QBlockState state, QProperty<?> property) {
         return vanilla(state).hasProperty(PropertyAdapter.view(property).vanilla());
     }

@@ -7,6 +7,7 @@ import sh.pustka.quench.api.client.HudCanvas;
 import sh.pustka.quench.api.client.QClient;
 import sh.pustka.quench.api.client.TooltipImage;
 import sh.pustka.quench.api.client.WorldOverlay;
+import sh.pustka.quench.api.event.client.ClientSectionChangeEvent;
 import sh.pustka.quench.api.event.client.ClientTickEvent;
 import sh.pustka.quench.api.event.client.ClientWorldJoinEvent;
 import sh.pustka.quench.api.event.client.ClientWorldLeaveEvent;
@@ -61,6 +62,27 @@ final class ClientEvents {
     }
 
     static final class Leave extends OfWorld implements ClientWorldLeaveEvent {
+    }
+
+    static final class SectionChange extends OfWorld implements ClientSectionChangeEvent {
+        int sectionX;
+        int sectionY;
+        int sectionZ;
+
+        @Override
+        public int sectionX() {
+            return sectionX;
+        }
+
+        @Override
+        public int sectionY() {
+            return sectionY;
+        }
+
+        @Override
+        public int sectionZ() {
+            return sectionZ;
+        }
     }
 
     static final class Hud extends EventImpl implements HudRenderEvent {

@@ -1,5 +1,6 @@
 package sh.pustka.quench.api.world;
 
+import sh.pustka.quench.api.QId;
 import sh.pustka.quench.api.block.QBlockState;
 
 /**
@@ -23,4 +24,29 @@ public interface WorldSnapshot {
 
     /** Whether the position is in the area copied: in loaded chunks, from one corner to the other. */
     boolean contains(int x, int y, int z);
+
+    /**
+     * The biome there, such as {@code minecraft:plains}, as Minecraft blends them where they meet.
+     * Blending looks a few blocks around, so right at the area's edge it uses the nearest biomes inside.
+     */
+    QId biome(int x, int y, int z);
+
+    /**
+     * How high the block there stops things passing through it, from its bottom: 1 for a full block,
+     * 0.5 for a bottom slab, 1.5 for a fence, and 0 for air, flowers and others nothing bumps into.
+     */
+    double collisionHeight(int x, int y, int z);
+
+    /** How high the block there reaches as Minecraft outlines it: 1 for a full block, 0.125 for a thin layer of snow, 0 for air. */
+    double shapeHeight(int x, int y, int z);
+
+    /**
+     * Whether a mob of the type could stand on the block there to spawn, by the block alone: light,
+     * the space above, and the mob's own rules aren't counted. Glass, leaves and bottom slabs aren't
+     * for most mobs, for instance, and magma blocks are only for mobs that don't burn.
+     *
+     * @param entityType such as {@code minecraft:zombie}
+     * @throws IllegalArgumentException for an entity type there isn't
+     */
+    boolean canSpawnOn(int x, int y, int z, QId entityType);
 }

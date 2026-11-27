@@ -12,6 +12,7 @@ import sh.pustka.quench.api.client.HudCanvas;
 import sh.pustka.quench.api.client.QClient;
 import sh.pustka.quench.api.event.Listen;
 import sh.pustka.quench.api.event.Priority;
+import sh.pustka.quench.api.event.client.ClientSectionChangeEvent;
 import sh.pustka.quench.api.event.client.ClientTickEvent;
 import sh.pustka.quench.api.event.client.ClientWorldJoinEvent;
 import sh.pustka.quench.api.event.client.ClientWorldLeaveEvent;
@@ -50,11 +51,13 @@ public final class ExampleListeners {
     private static final QId XP_PROGRESS = QId.of("minecraft", "hud/experience_bar_progress");
     private static final QId HEART = QId.of("minecraft", "hud/heart/full");
     private static final QId DIAMOND_TEXTURE = QId.of("minecraft", "textures/item/diamond.png");
+    private static final QId ZOMBIE = QId.of("minecraft", "zombie");
     private static QBlock rubyBlock;
     /** What the ruby block's tooltip image shows: a ruby lamp and the block itself, made once, in the game. */
     private static QItemStack[] rubyTooltipItems;
     private static int serverTicks;
     private static int clientTicks;
+    private static int sectionChanges;
     private static int demoTicks;
     private static boolean showHud = true;
 
@@ -156,6 +159,7 @@ public final class ExampleListeners {
             if (demoTicks == 50) {
                 DemoActions.showRubyTooltip(true);
             } else if (demoTicks == 60) {
+                ExampleMod.LOGGER.info("Demo: sections of the client's world changed {} times since it started", sectionChanges);
                 DemoActions.checkRendering(event.client());
             } else if (demoTicks == 61) {
                 DemoActions.showRubyTooltip(false);
@@ -233,6 +237,12 @@ public final class ExampleListeners {
         }
     }
 
+    /** Counted for the demo; a mod that works things out per section would note it to redo later. */
+    @Listen
+    static void onSectionChange(ClientSectionChangeEvent event) {
+        sectionChanges++;
+    }
+
     @Listen
     static void onClientWorldJoin(ClientWorldJoinEvent event) {
         ExampleMod.LOGGER.info("The client joined {} after {} client ticks", event.world().dimension(), clientTicks);
@@ -246,9 +256,14 @@ public final class ExampleListeners {
         ExampleMod.LOGGER.info("The client left {}", event.world().dimension());
     }
 
+    /** What the worker found around a player. */
+    private record Counts(int solid, int daylit, int zombieSpots, QId biome) {
+    }
+
     /**
      * Counts the blocks around the player on one of Quench's worker threads, from a snapshot taken
-     * here on the server thread, then tells the player back on the server thread.
+     * here on the server thread, then tells the player back on the server thread. It also counts the
+     * dark places a zombie could spawn: on a block it can stand on, with room for it above.
      */
     private static void countBlocksOnAWorker(QPlayer player, QServerWorld world) {
         QPos center = player.blockPos();
@@ -256,20 +271,26 @@ public final class ExampleListeners {
         Workers.submit(() -> {
             int solid = 0;
             int daylit = 0;
+            int zombieSpots = 0;
             for (int x = center.x() - 16; x <= center.x() + 16; x++) {
                 for (int y = center.y() - 16; y <= center.y() + 16; y++) {
                     for (int z = center.z() - 16; z <= center.z() + 16; z++) {
                         solid += area.blockState(x, y, z).isAir() ? 0 : 1;
                         daylit += area.skyLight(x, y, z) == 15 ? 1 : 0;
+                        if (area.canSpawnOn(x, y - 1, z, ZOMBIE) && area.collisionHeight(x, y, z) == 0 && area.collisionHeight(x, y + 1, z) == 0
+                                && !area.blockState(x, y, z).hasFluid() && area.blockLight(x, y, z) == 0 && area.skyLight(x, y, z) == 0) {
+                            zombieSpots++;
+                        }
                     }
                 }
             }
             ExampleMod.LOGGER.info("Demo: counted 35,937 blocks on {}", Thread.currentThread().getName());
-            return new int[] {solid, daylit};
+            return new Counts(solid, daylit, zombieSpots, area.biome(center.x(), center.y(), center.z()));
         }).thenOnMain(counts -> {
-            ExampleMod.LOGGER.info("Demo: back on {}: {} solid blocks around {}, and {} in full daylight", Thread.currentThread().getName(),
-                    counts[0], player.name(), counts[1]);
-            player.sendMessage("Example Mod's worker counted " + counts[0] + " blocks around you");
+            ExampleMod.LOGGER.info("Demo: back on {}: {} solid blocks around {}, {} in full daylight, {} dark places a zombie could spawn, in {}"
+                    + " (the world says {})", Thread.currentThread().getName(), counts.solid(), player.name(), counts.daylit(), counts.zombieSpots(),
+                    counts.biome(), world.biome(center));
+            player.sendMessage("Example Mod's worker counted " + counts.solid() + " blocks around you");
         });
     }
 

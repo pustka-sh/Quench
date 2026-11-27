@@ -57,6 +57,10 @@ public final class WorldAdapter {
         return vanilla(world).getGameTime();
     }
 
+    public static QId biome(QWorld world, QPos pos) {
+        return IdAdapter.api(vanilla(world).getBiome(PosAdapter.vanilla(pos)).unwrapKey().orElseThrow().identifier());
+    }
+
     /** Every player is a QPlayer, so Minecraft's own list is handed over as it is. */
     @SuppressWarnings("unchecked")
     public static List<? extends QPlayer> players(QWorld world) {

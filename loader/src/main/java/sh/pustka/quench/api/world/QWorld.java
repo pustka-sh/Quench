@@ -50,6 +50,11 @@ public interface QWorld {
         return WorldAdapter.skyLight(this, pos);
     }
 
+    /** The biome at a position, such as {@code minecraft:plains}, as Minecraft blends them where they meet. */
+    default QId biome(QPos pos) {
+        return WorldAdapter.biome(this, pos);
+    }
+
     /** How hard the world is. */
     default QDifficulty difficulty() {
         return WorldAdapter.difficulty(this);
