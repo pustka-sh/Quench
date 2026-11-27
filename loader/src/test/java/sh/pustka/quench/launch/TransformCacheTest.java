@@ -314,6 +314,24 @@ class TransformCacheTest {
         assertNotEquals(key, TransformCache.key(List.of(jar), patches, false));
     }
 
+    /**
+     * Patches to different classes give the same key in any order, but one class's patches in
+     * another order don't, since they'd be applied in that order. A Map.copyOf once listed
+     * Quench's patches in a new order every launch, so no launch found the last one's cache.
+     */
+    @Test
+    void onlyEachClassesOwnPatchOrderChangesTheKey() throws IOException {
+        Path jar = Files.writeString(root.resolve("game.jar"), "one");
+        ClassPatch title = upperCaseTitle(new AtomicInteger());
+        ClassPatch missing = neverApplies(new AtomicInteger());
+        ClassPatch version = new ClassPatch(WORLD_VERSION, "leave the version as it is", applied -> ClassTransform.ACCEPT_ALL);
+        String key = TransformCache.key(List.of(jar), List.of(title, version, missing), false);
+
+        assertEquals(key, TransformCache.key(List.of(jar), List.of(version, title, missing), false));
+        assertEquals(key, TransformCache.key(List.of(jar), List.of(title, missing, version), false));
+        assertNotEquals(key, TransformCache.key(List.of(jar), List.of(missing, version, title), false));
+    }
+
     @Test
     void fullHashNoticesChangesThatKeepSizeAndTime() throws IOException {
         Path jar = Files.writeString(root.resolve("game.jar"), "aaaa");

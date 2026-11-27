@@ -7,9 +7,10 @@ import java.lang.classfile.Interfaces;
 import java.lang.classfile.constantpool.ClassEntry;
 import java.lang.constant.ClassDesc;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.SequencedMap;
 import java.util.Set;
 
 /**
@@ -22,11 +23,15 @@ import java.util.Set;
  * <p>Adding an interface changes nothing vanilla does: no vanilla code knows Quench's interfaces.
  */
 final class ApiInjections {
-    /** Each Minecraft class, by binary name, and the API interface it implements. Subclasses inherit them. */
-    static final Map<String, String> INTERFACES;
+    /**
+     * Each Minecraft class, by binary name, and the API interface it implements. Subclasses inherit them.
+     * The patches come in this order on every launch. {@code Map.copyOf} would iterate in an order
+     * that changes from one JVM to the next.
+     */
+    static final SequencedMap<String, String> INTERFACES;
 
     static {
-        Map<String, String> interfaces = new LinkedHashMap<>();
+        SequencedMap<String, String> interfaces = new LinkedHashMap<>();
         interfaces.put("net.minecraft.resources.Identifier", "sh.pustka.quench.api.QId");
         interfaces.put("net.minecraft.tags.TagKey", "sh.pustka.quench.api.QTag");
         interfaces.put("net.minecraft.core.BlockPos", "sh.pustka.quench.api.world.QPos");
@@ -42,7 +47,7 @@ final class ApiInjections {
         interfaces.put("net.minecraft.world.entity.player.Player", "sh.pustka.quench.api.entity.QPlayer");
         interfaces.put("net.minecraft.server.MinecraftServer", "sh.pustka.quench.api.server.QServer");
         interfaces.put("net.minecraft.client.Minecraft", "sh.pustka.quench.api.client.QClient");
-        INTERFACES = Map.copyOf(interfaces);
+        INTERFACES = Collections.unmodifiableSequencedMap(interfaces);
     }
 
     /**
