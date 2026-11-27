@@ -23,7 +23,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 | [`loader/`](loader) | The Quench loader (`sh.pustka.quench`): launch entries, game class loader and class patching |
 | [`tongs/`](tongs) | Tongs (`sh.pustka.tongs`), the Gradle plugin for Quench mods: sets up Minecraft, checks and runs the mod, and hot-reloads it |
 | [`example-mod/`](example-mod) | A test project that uses Tongs and runs the game through Quench |
-| [`mods/`](mods) | Real mods on Quench's API alone: [Rubies](mods/rubies), written for it; see [Mods on Quench](#mods-on-quench) |
+| [`mods/`](mods) | Real mods on Quench's API alone: [Rubies](mods/rubies), written for it, and [AppleSkin](mods/appleskin), ported from Fabric; see [Mods on Quench](#mods-on-quench) |
 | [`template/`](template) | A mod to start from, as its own Gradle build: one Mixin, a CI workflow and a README; see [Starting a new mod](#starting-a-new-mod) |
 | [`bench/`](bench) | The benchmark: a harness, a probe agent, one launch profile per configuration it compares, and a generator for test mods. Published results are in [quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) |
 | [`docs/`](docs) | Guides: [porting a Fabric mod](docs/porting-from-fabric.md) |
@@ -511,7 +511,7 @@ static void onTooltip(ItemTooltipEvent event) {
   - anything at another scale, such as smaller text.
 - **Status bars:** `HudBarEvent.Pre` and `Post` fire around the health and food bars as Minecraft draws them, with where the bar's icons are: its left and right edges, its top, and how far apart rows of hearts are. Mods draw under a bar in `Pre` and over it in `Post`, lined up with its icons, and cancelling `Pre` leaves Minecraft's bar out. A bar Minecraft doesn't draw fires neither, such as food in creative mode. `QClient.hudTicks()` is the HUD's own tick count, which its animations go by, such as the hearts shaking when health is low.
 - **The world:** `WorldOverlayEvent` fires each client tick in a world, and draws lines, block outlines and text in world coordinates. What it draws shows until the next tick's replaces it. Underneath, these are Minecraft 26.3's own gizmos, its debug drawing, which it draws every frame whether or not a debug screen is on.
-- **Tooltips:** `ItemTooltipEvent` adds lines to the end of an item's tooltip, in any color, and images, which the tooltip makes room for and which draw each frame it shows. `QClient.isShiftDown()` and `isControlDown()` say whether a player holds Shift or Control, such as for a tooltip's details.
+- **Tooltips:** `ItemTooltipEvent` adds lines to the end of an item's tooltip, in any color, and images, which the tooltip makes room for and which draw each frame it shows. `QClient.textWidth(text)` says how wide text is, to size an image with text in it. An item that hides its tooltip doesn't fire the event, as Minecraft hides the tooltip outside creative mode. `QClient.isShiftDown()` and `isControlDown()` say whether a player holds Shift or Control, such as for a tooltip's details.
 - **Key bindings:** `QKeyBinding.register("key.examplemod.toggle_hud", 71, "examplemod:example")` from a client entrypoint adds a binding that players can change in Controls, under its own category. `wasPressed()` says whether it was pressed since it was last asked, and `isHeld()` whether it's down now. Keys are GLFW's key codes: 71 is G. The binding's name and its category, `key.category.examplemod.example`, are translated from the mod's language file.
 
 These are the client's alone: listeners to them aren't bound on a dedicated server, and `QKeyBinding.register` throws there. The example mod draws in the HUD corner, which its G key binding shows or hides:
@@ -723,6 +723,27 @@ The checks run in a worker process on the mod's own Java, 25 for Minecraft 26.x,
 - **Recipes:** 8 redstone around a diamond make 2 rubies, 9 rubies make a block, and 4 rubies around a redstone lamp make a ruby lamp. The axe is crafted as vanilla's are.
 
 `./gradlew :mods:rubies:runClient` plays with it. With `-Drubies.demo=fell`, each player who joins gets a ruby axe, breaks the nearest tree's trunk with it, and finds a lit ruby lamp and a block of ruby beside them. In the test run, Dev broke a birch log, and the axe felled the 5 logs above it.
+
+### AppleSkin
+
+[`mods/appleskin`](mods/appleskin) is [AppleSkin](https://github.com/squeek502/AppleSkin) by squeek502, ported from its Fabric version for 26.3 (3.0.10, commit 66fcdb8). It shows food values in tooltips, saturation and exhaustion on the food bar, and what the food in hand would give back: food, saturation, and an estimate of the health it restores.
+
+- **Upstream's code where it could stay:** its packages, classes and drawing are AppleSkin's own, with Quench's API in place of Minecraft's classes and Fabric API.
+- **What its Mixins became:**
+  - Its Mixins into the HUD are `HudBarEvent` listeners: `Pre` draws exhaustion under the food bar, and `Post` the rest. `ClientTickEvent.Start` makes the icons flash.
+  - Its tooltip Mixins are `ItemTooltipEvent.addImage`.
+  - Its Mixins into the server player and player list are `ServerTickEvent.End` and `PlayerJoinEvent`.
+- **What Fabric API's parts became:**
+  - Its network payloads are three `MessageType`s: saturation and exhaustion, sent as they change, and whether health regenerates naturally, which the health estimate needs.
+  - Food values, effects, difficulty and the game rule come from `QItemStack.food()`, `QPlayer`, `QWorld` and `QServer`.
+- **Kept apart from the player:** upstream writes what the server sends into the client player's food data. The API doesn't set that, so the port keeps the values itself, and forgets them outside a world.
+- **Settings:** in `config/appleskin.json5`, as on Fabric. The port reads and writes the file itself, since Jankson isn't there, so a file from Fabric still reads.
+- **Left out:** the settings screens (Mod Menu, Cloth Config, Configured) and their translations, the REI and JEI tooltip integrations, the lines on the F3 screen, and AppleSkin's API for other mods, which no mod on Quench uses yet.
+- **New in Quench for it:** `QClient.textWidth`, to size the tooltip image with its "x12" text, and tooltips an item hides staying empty, which upstream checked for itself.
+
+Its tests cover the settings file and the health estimate. `./gradlew :mods:appleskin:runClient` plays with it. With the example mod's jar in its run folder's `mods` and the game started with `-Dexamplemod.demo=food`, each player comes in hungry and hurt, holding cooked beef, and two screenshots go to `run/screenshots`. In the test runs:
+- **In singleplayer:** the food bar showed the 1.5 exhaustion and the saturation, and drumsticks and hearts flashed for what the beef gives. The beef's tooltip image is 49 by 20.
+- **On the dedicated server:** with natural regeneration off, no hearts flashed, since beef then restores no health. Minecraft never sends exhaustion, so the exhaustion shown came through AppleSkin's message.
 
 ## World safety: Anneal
 
@@ -1066,3 +1087,5 @@ Today Quench makes these changes:
 Quench never redistributes Minecraft. Tongs downloads the game from Mojang on your machine. Quench is not affiliated with Mojang or Microsoft.
 
 Quench doesn't have a license yet. Until it has one, its source is public to read, but no license is granted to copy, modify or redistribute it. [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) is under the MIT License.
+
+[`mods/appleskin`](mods/appleskin) is ported from [AppleSkin](https://github.com/squeek502/AppleSkin) by squeek502, which is released into the public domain under the Unlicense. Its license is kept beside it, in [`mods/appleskin/LICENSE`](mods/appleskin/LICENSE).

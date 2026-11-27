@@ -18,21 +18,22 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import com.example.DemoActions;
 
 /**
- * For {@code -Dexamplemod.demo=events}: draws the ruby block's tooltip over the HUD for a moment,
- * so the demo's screenshot has a tooltip with Example Mod's image in it without an item being
- * hovered. Quench's API has no way to show a tooltip, so this goes through Minecraft's own.
+ * For the demos: draws an item's tooltip over the HUD for a moment, so a demo's screenshot has a
+ * tooltip with mods' images in it without an item being hovered: the ruby block's, with Example
+ * Mod's image, or the held food's, with AppleSkin's. Quench's API has no way to show a tooltip, so
+ * this goes through Minecraft's own.
  */
 @Mixin(Hud.class)
 abstract class HudTooltipDemoMixin {
     @Inject(method = "extractRenderState", at = @At("TAIL"))
-    private void examplemod$showRubyTooltip(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, CallbackInfo info) {
-        ItemStack ruby = DemoActions.rubyTooltip;
-        if (ruby == null) {
+    private void examplemod$showDemoTooltip(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, CallbackInfo info) {
+        ItemStack shown = DemoActions.tooltipShown;
+        if (shown == null) {
             return;
         }
         // The lines as setTooltipForNextFrame makes them, but drawn now: only screens draw what's set for the next frame
         Minecraft minecraft = Minecraft.getInstance();
-        List<ClientTooltipComponent> lines = Screen.getTooltipFromItem(minecraft, ruby).stream()
+        List<ClientTooltipComponent> lines = Screen.getTooltipFromItem(minecraft, shown).stream()
                 .map(line -> ClientTooltipComponent.create(line.getVisualOrderText()))
                 .toList();
         graphics.tooltip(minecraft.font, lines, graphics.guiWidth() / 2 + 20, 60, DefaultTooltipPositioner.INSTANCE, null, true);

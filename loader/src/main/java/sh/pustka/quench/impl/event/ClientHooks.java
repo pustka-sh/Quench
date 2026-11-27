@@ -8,9 +8,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.LevelLoadingScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.TooltipDisplay;
 
 import sh.pustka.quench.api.client.QClient;
 import sh.pustka.quench.api.event.client.HudBarEvent;
@@ -161,11 +163,12 @@ public final class ClientHooks {
 
     /**
      * Before {@code ItemStack.getTooltipLines} returns its lines: listeners' lines and images go at
-     * the end. An empty list Minecraft returns can't be added to, so lines are always copied.
+     * the end. An empty list Minecraft returns can't be added to, so lines are always copied. An
+     * item that hides its tooltip gets none, as Minecraft hides it outside creative mode.
      */
     public static List<Component> tooltip(List<Component> lines, ItemStack stack, TooltipFlag flag) {
         Dispatcher<ClientEvents.Tooltip> dispatcher = tooltip;
-        if (dispatcher == null) {
+        if (dispatcher == null || !flag.isCreative() && stack.getOrDefault(DataComponents.TOOLTIP_DISPLAY, TooltipDisplay.DEFAULT).hideTooltip()) {
             return lines;
         }
         ClientEvents.Tooltip event = dispatcher.acquire();

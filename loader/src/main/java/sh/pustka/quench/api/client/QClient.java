@@ -37,6 +37,14 @@ public interface QClient {
     }
 
     /**
+     * How wide the text is in the GUI's pixels, as the HUD and tooltips write it: for sizing a
+     * tooltip image with text in it, before anything draws.
+     */
+    default int textWidth(String text) {
+        return ClientAdapter.textWidth(this, text);
+    }
+
+    /**
      * The client.
      *
      * @throws IllegalStateException on a dedicated server, which has none

@@ -4,7 +4,11 @@ import sh.pustka.quench.api.client.TooltipImage;
 import sh.pustka.quench.api.event.Event;
 import sh.pustka.quench.api.item.QItemStack;
 
-/** An item's tooltip is being made, on the client: add lines and images to the end of it, in the order they're added. */
+/**
+ * An item's tooltip is being made, on the client: add lines and images to the end of it, in the
+ * order they're added. An item that hides its tooltip doesn't fire it, as Minecraft hides the
+ * tooltip outside creative mode.
+ */
 public interface ItemTooltipEvent extends Event {
     QItemStack stack();
 

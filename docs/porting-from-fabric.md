@@ -112,6 +112,8 @@ The most common replacements:
 - **Events:** use Quench's, below, or find the vanilla method the Fabric event wraps and `@Inject` into it.
 - **Item group entries:** for blocks and items in a content file, its `tab` and `after`; for ones registered in code, a Mixin into the creative tab's display items builder.
 
+For a whole mod ported this way, see [`mods/appleskin`](../mods/appleskin) and the README's [AppleSkin](../README.md#appleskin): its Mixins became `HudBarEvent`, `ClientTickEvent` and `ItemTooltipEvent` listeners, and its network payloads `MessageType`s, so it runs on Quench's API alone.
+
 ### Events
 
 Quench's events are on `main`, and come with the release after 0.1.0-alpha.1. A Fabric callback registered in code becomes a static method marked `@Listen`, which Tongs finds as the mod builds:

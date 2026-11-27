@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "appleskin",
+  "version": "3.0.10+quench",
+  "name": "AppleSkin",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["squeek.appleskin.AppleSkinCommon"],
+    "client": ["squeek.appleskin.AppleSkin"]
+  },
+  "depends": {
+    "quench-api": "0.1.x"
+  }
+}

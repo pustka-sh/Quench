@@ -44,4 +44,8 @@ public final class ClientAdapter {
     public static int hudTicks(QClient client) {
         return vanilla(client).gui.hud.getGuiTicks();
     }
+
+    public static int textWidth(QClient client, String text) {
+        return vanilla(client).font.width(text);
+    }
 }

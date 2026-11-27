@@ -42,10 +42,12 @@ import sh.pustka.quench.api.world.WorldSnapshot;
  * them in its quench.mod.json, so Quench never looks through the mod's classes for them.
  *
  * <p>{@code -Dexamplemod.demo=events} also makes each player who joins break the block they stand
- * on, so the block events can be tried without playing.
+ * on, so the block events can be tried without playing. {@code -Dexamplemod.demo=food} brings each
+ * player in hungry and hurt, holding cooked beef, for a food HUD mod such as AppleSkin to show.
  */
 public final class ExampleListeners {
     private static final boolean DEMO = "events".equals(System.getProperty("examplemod.demo"));
+    private static final boolean FOOD_DEMO = "food".equals(System.getProperty("examplemod.demo"));
     private static final Map<QId, Integer> WORLD_TICKS = new HashMap<>();
     private static final QId XP_BACKGROUND = QId.of("minecraft", "hud/experience_bar_background");
     private static final QId XP_PROGRESS = QId.of("minecraft", "hud/experience_bar_progress");
@@ -118,9 +120,12 @@ public final class ExampleListeners {
             ExampleMod.LOGGER.info("Demo: {} breaks a ruby block {}: {}", event.player().name(),
                     event.player().mainHandItem().isEmpty() ? "by hand" : "holding " + event.player().mainHandItem().item().id(),
                     event.player().breakBlock(ruby) ? "broken" : "refused, and it's still " + world.blockState(ruby).block().id());
-            DemoActions.useLamp(event.player(), world);
+            ServerDemoActions.useLamp(event.player(), world);
             countBlocksOnAWorker(event.player(), world);
-            DemoActions.profile(event.player());
+            ServerDemoActions.profile(event.player());
+        }
+        if (FOOD_DEMO) {
+            ServerDemoActions.makeHungry(event.player());
         }
     }
 
@@ -163,6 +168,17 @@ public final class ExampleListeners {
                 DemoActions.checkRendering(event.client());
             } else if (demoTicks == 61) {
                 DemoActions.showRubyTooltip(false);
+            }
+        }
+        if (FOOD_DEMO && event.client().world().isPresent()) {
+            demoTicks++;
+            // Two screenshots 16 ticks apart, half of AppleSkin's flashing, so at least one shows what food in hand gives
+            if (demoTicks == 50) {
+                DemoActions.showHeldTooltip(event.client(), true);
+            } else if (demoTicks == 60 || demoTicks == 76) {
+                DemoActions.checkFood(event.client());
+            } else if (demoTicks == 77) {
+                DemoActions.showHeldTooltip(event.client(), false);
             }
         }
     }
