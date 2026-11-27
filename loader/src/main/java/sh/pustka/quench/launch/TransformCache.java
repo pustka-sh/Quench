@@ -135,6 +135,8 @@ final class TransformCache {
         deleteLeftoverTempFiles(directory);
         List<Path> packs = packs(directory);
         if (packs.isEmpty()) {
+            // Said every launch, it means the key keeps changing
+            LOGGER.info("Transform cache: none yet in {}, so classes are read from their jars and saved there at exit", directory);
             return new TransformCache(directory, 0, null);
         }
         Path newest = packs.getLast();
@@ -283,6 +285,11 @@ final class TransformCache {
      * the Java version (the Class-File API computes stack maps), every class source (game, loader,
      * and later mods) and every patch.
      *
+     * <p>A key that changes from one launch to the next leaves every launch with an empty cache,
+     * so the patches go in by class. One class's patches keep their order, since that's the order
+     * they're applied in. Patches to different classes don't affect each other, so the order they
+     * were listed in doesn't change the key.
+     *
      * @param fullHash hash whole files instead of path, size and modification time
      */
     static String key(List<Path> sources, List<ClassPatch> patches, boolean fullHash) {
@@ -294,7 +301,10 @@ final class TransformCache {
         for (Path source : sorted) {
             update(digest, "source " + fingerprint(source, fullHash));
         }
-        for (ClassPatch patch : patches) {
+        List<ClassPatch> byClass = new ArrayList<>(patches);
+        // A stable sort: each class's patches stay in the order they're applied
+        byClass.sort(Comparator.comparing(ClassPatch::className));
+        for (ClassPatch patch : byClass) {
             update(digest, "patch " + patch.className() + " " + patch.description());
         }
         return HexFormat.of().formatHex(digest.digest()).substring(0, 16);

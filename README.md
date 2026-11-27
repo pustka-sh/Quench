@@ -174,19 +174,32 @@ Measured on the same machine as above, 2026-11-14, client to the title screen, m
 
 On 2026-11-07, before the class cache, 200 mods took 10.82 s warm and 11.16 s cold. The very first launch then, with every cache empty and nothing in the OS's file cache, took 12.3 s. The [transform cache](#transform-cache), [unchecked signatures](#minecrafts-signed-jar), [fast startup](#fast-startup) and the [memory](#memory) work have since taken 4 s off the warm start with 200 mods.
 
-Measured again on 2026-11-27, after [Quench's API](#quenchs-api) went in. Each figure is the median of 5 warm runs, client to the title screen. There were two sessions, one with 50 mods and one with 200, each with Quench and Fabric taking turns; the no-mods figures are the 50-mod session's.
+Measured again on 2026-11-27, after [Quench's API](#quenchs-api) went in, with the transform cache fix below. Each figure is the median of 5 warm runs after 2 warm-up runs, client to the title screen. There were two sessions, one with no mods and 50 mods and one with 200, each with Quench and Fabric taking turns.
 
 | | No mods | 50 mods | 200 mods |
 | --- | --- | --- | --- |
-| Quench, warm start | 4.97 s | 5.59 s | 7.19 s |
-| Fabric 0.20.1, warm start | 8.37 s | 10.68 s | 13.06 s |
-| Quench, live heap at the title screen | 158 MB | 175 MB | 227 MB |
-| Fabric, live heap at the title screen | 232 MB | 277 MB | 331 MB |
-| Quench, CPU time | 22.6 s | 24.8 s | 29.4 s |
-| Fabric, CPU time | 30.3 s | 41.3 s | 46.0 s |
+| Quench, warm start | 4.66 s | 5.36 s | 6.63 s |
+| Fabric 0.20.1, warm start | 8.53 s | 10.91 s | 13.26 s |
+| Quench, live heap at the title screen | 153 MB | 171 MB | 220 MB |
+| Fabric, live heap at the title screen | 232 MB | 277 MB | 332 MB |
+| Quench, CPU time | 22.1 s | 24.1 s | 29.3 s |
+| Fabric, CPU time | 31.3 s | 42.5 s | 47.6 s |
 
-- **The API's gate:** with 50 mods, Quench reaches the title screen in 5.59 s, well inside the 20-second budget. It holds 37% less heap than Fabric (175 MB against 277 MB) and uses 40% less CPU.
-- **Against 2026-11-14:** Quench came out 0.3–0.4 s slower at every count, while Fabric came out faster, so Quench's lead narrowed: by 0.8 s with no mods and 1.3 s with 50 or 200. Quench's difference is almost all between Minecraft's `main` and the resource reload: 3.02 s with no mods, against 2.79 s then. The generated mods don't use the API, so if it's real, it's in Quench itself. Times drift between sessions by up to half a second, though. Only a session where the 2026-11-14 build takes turns with today's can say how much of it is Quench's.
+- **The API's gate:** with 50 mods, Quench reaches the title screen in 5.36 s, well inside the 20-second budget. It holds 38% less heap than Fabric (171 MB against 277 MB) and uses 43% less CPU.
+- **Against 2026-11-14:** Quench starts as fast as it did then. The 2026-11-14 build took turns with today's in the same sessions and came out within 0.1 s of its own figures from then. Fabric, the same pinned build, came out 0.2–0.8 s faster than on 2026-11-14, so that difference is drift between sessions.
+- **A cache that never hit:** before the fix, Quench came out 0.3–0.6 s slower than the 2026-11-14 build, and 4–7 MB heavier.
+  - **When:** a bisect over every commit since put the whole difference on the API's first commit.
+  - **Why:** its 15 patches that make Minecraft's classes implement the API came from a `Map.copyOf`, and such a map's order changes from one JVM to the next. The [transform cache](#transform-cache)'s key covered the patches in that order, so it changed on almost every launch. Each launch then started with an empty cache, and found, read and patched every class again.
+  - **What it cost:** about half a second more class loading, counted over all threads, most of it before the resource reload. HotSpot's own counters put it in the class loader's Java code, not in defining or linking classes.
+  - **The fix:** the patches now keep their order, and the cache key lists patches by class, so the order the list was put together in can't change it again.
+
+| Same sessions, warm start | No mods | 50 mods | 200 mods |
+| --- | --- | --- | --- |
+| The 2026-11-14 build | 4.65 s | 5.31 s | 6.75 s |
+| Before the fix | 4.98 s | 5.61 s | 7.31 s |
+| With the fix | 4.66 s | 5.36 s | 6.63 s |
+| `main` → resource reload: before, then with the fix | 3.05 → 2.73 s | 3.49 → 3.24 s | 4.90 → 4.29 s |
+| Live heap at the title screen: before, then with the fix | 158 → 153 MB | 176 → 171 MB | 227 → 220 MB |
 
 ### In-game benchmark
 
@@ -939,7 +952,8 @@ The launch right after the index is written is a little slower than later ones: 
 
 Every class Quench's class loader defines is cached between launches in `.quench/cache/transform/` inside the game directory, as the loader defines it before Mixin: patched by Quench, or as it is in its jar. A warm launch defines each class straight from the cache. It doesn't look for the class in the jars, inflate it from a compressed jar, or patch it again. Mixin still applies Mixins to every class, every launch.
 - **Also cached:** the classes Mixin reads without defining them, such as the mods' Mixin classes, so Mixin gets them from the cache too. Classes none of the loader's jars have are noted as well, so a library class isn't looked for in every mod jar again.
-- **Cache key:** a hash of the Java version, the game, loader and mod jars, and every patch. Jars are fingerprinted by path, size and modification time, so any change starts a fresh cache.
+- **Cache key:** a hash of the Java version, the game, loader and mod jars, and every patch. Jars are fingerprinted by path, size and modification time, so any change starts a fresh cache. Patches go into the key by class, each class's in the order they're applied, so the order the patch list was put together in can't change it.
+- **An empty cache shows in the log:** a launch with nothing cached for its key says "Transform cache: none yet". If every launch says so, the key keeps changing, and every launch loads classes as slowly as the first. From the API's first commit until its fix on 2026-11-27, that cost 0.3 s of startup with no mods and 0.7 s with 200; see [Startup with mods](#startup-with-mods).
 - **Storage:** each key has one uncompressed file, memory-mapped. Its index is a hash table that lookups read in place, so opening the cache takes 3–5 ms however many classes it holds. Classes are defined straight from the mapping, without copying their bytes onto the heap.
 - **Saving:** while the game runs, Quench only notes each new class's name and jar. When the game exits, it reads those classes back from their jars and writes them, with the cached ones, into a new file that's renamed into place in one step, so a crash loses only that session's entries. A launch that found no new classes writes nothing.
 - **Damage:** a file whose parts don't add up is ignored and rebuilt, and an entry that points outside its file counts as missing.
