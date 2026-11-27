@@ -1,8 +1,8 @@
 # Porting a Fabric mod to Quench
 
-Quench doesn't load Fabric mods, but a Fabric mod for Minecraft 26.x often ports in an afternoon. Both loaders use the same Mixin (Fabric's fork), and on 26.x neither needs remapping, since Minecraft ships unobfuscated. What decides how much work a port is: **how much of Fabric API the mod uses.** Quench has no equivalent of Fabric API yet, only entrypoints, so mods register content through vanilla's registries directly.
+Quench doesn't load Fabric mods, but a Fabric mod for Minecraft 26.x often ports in an afternoon. Both loaders use the same Mixin (Fabric's fork), and on 26.x neither needs remapping, since Minecraft ships unobfuscated. What decides how much work a port is: **how much of Fabric API the mod uses.** Quench's own API covers part of what Fabric API does: events, blocks and items as data, HUD and tooltip hooks, key bindings, and messages between the server and its clients. For the rest, a port uses vanilla's classes or a Mixin.
 
-This guide covers Quench 0.1.0-alpha.1 on Minecraft 26.3.
+This guide covers Quench 0.1.0-alpha.2 on Minecraft 26.3.
 
 ## Will it port?
 
@@ -12,17 +12,17 @@ This guide covers Quench 0.1.0-alpha.1 on Minecraft 26.3.
 | Mixins: `@Inject`, `@Redirect`, `@ModifyArg`, `@Overwrite`, accessors and invokers | Same Mixin, same config format, no refmaps |
 | Blocks, items and entities through `Registry.register` and `BuiltInRegistries` | Works as is, from the `main` entrypoint |
 | `assets/` and `data/` in the jar | Load as a built-in pack per mod, as with Fabric's resource loader |
-| Fabric API events (`ServerTickEvents`, `UseBlockCallback`, …) | Quench's own events, on `main` and in the next release; see [Events](#events). Ones Quench doesn't have yet need a Mixin into the vanilla method the event wraps |
-| Fabric API registries and helpers (`FabricBlockSettings`, item groups) | Blocks and items as data in a content file, with item group placement and behavior classes, on `main` and in the next release; see the README's [Blocks, items and entities](../README.md#blocks-items-and-entities). Vanilla's registries still work too |
-| Fabric API's HUD callback and HUD elements, tooltip callback and tooltip components, and key binding helper | `HudRenderEvent`, `HudBarEvent` for the health and food bars, `ItemTooltipEvent` with lines and images, and `QKeyBinding`, on `main` and in the next release; see [Events](#events) |
-| Fabric API networking (`PayloadTypeRegistry`, `ServerPlayNetworking`, `ClientPlayNetworking`) | `MessageType`, declared with a writer and a reader instead of a payload codec, then `send`, `sendToServer`, `onClient` and `onServer`, on `main` and in the next release; see the README's [Messages](../README.md#messages) |
+| Fabric API events (`ServerTickEvents`, `UseBlockCallback`, …) | Quench's own events; see [Events](#events). Ones Quench doesn't have yet need a Mixin into the vanilla method the event wraps |
+| Fabric API registries and helpers (`FabricBlockSettings`, item groups) | Blocks and items as data in a content file, with item group placement and behavior classes; see the README's [Blocks, items and entities](../README.md#blocks-items-and-entities). Vanilla's registries still work too |
+| Fabric API's HUD callback and HUD elements, tooltip callback and tooltip components, and key binding helper | `HudRenderEvent`, `HudBarEvent` for the health and food bars, `ItemTooltipEvent` with lines and images, and `QKeyBinding`; see [Events](#events) |
+| Fabric API networking (`PayloadTypeRegistry`, `ServerPlayNetworking`, `ClientPlayNetworking`) | `MessageType`, declared with a writer and a reader instead of a payload codec, then `send`, `sendToServer`, `onClient` and `onServer`; see the README's [Messages](../README.md#messages) |
 | Fabric API's other rendering APIs | **No equivalent yet.** Use vanilla's own classes or a Mixin |
-| Fabric's `FabricLoader.getInstance()` (config dir, mod list, environment) | `sh.pustka.quench.api.Quench`: `configDir()`, `mods()`, `isLoaded(id)`, `side()`, on `main` and in the next release |
+| Fabric's `FabricLoader.getInstance()` (config dir, mod list, environment) | `sh.pustka.quench.api.Quench`: `configDir()`, `mods()`, `isLoaded(id)`, `side()` |
 | Access wideners | Not supported. Use Mixin accessors and invokers |
 | MixinExtras (`@WrapOperation`, `@ModifyExpressionValue`, …) | Not bundled with Quench, unlike Fabric Loader. Rewrite those injectors with plain Mixin |
 | Jar-in-jar dependencies | Not supported. Shade small libraries |
 
-So a mod that is mostly Mixins plus vanilla registration ports almost line for line. A mod built on Fabric API's events, networking or HUD hooks moves those parts to Quench's own API, on `main` and in the next release, or into Mixins where the API has nothing yet.
+So a mod that is mostly Mixins plus vanilla registration ports almost line for line. A mod built on Fabric API's events, networking or HUD hooks moves those parts to Quench's own API, or into Mixins where the API has nothing yet.
 
 ## Steps
 
@@ -32,7 +32,7 @@ Copy [`template/`](../template) and move your sources into it. It builds with To
 
 ```kotlin
 plugins {
-    id("sh.pustka.tongs") version "0.1.0-alpha.1"
+    id("sh.pustka.tongs") version "0.1.0-alpha.2"
 }
 
 repositories {
@@ -44,7 +44,7 @@ tongs {
 }
 
 dependencies {
-    quench("sh.pustka.quench:quench:0.1.0-alpha.1")
+    quench("sh.pustka.quench:quench:0.1.0-alpha.2")
 }
 ```
 
@@ -108,7 +108,7 @@ Mixin configs and Mixin classes stay as they are. On 26.x there are no refmaps t
 ### 5. Replace Fabric API calls
 
 The most common replacements:
-- **Registering content:** a content file, on `main` and in the next release, or `Registry.register(BuiltInRegistries.BLOCK, key, block)` with a `ResourceKey` from your `main` entrypoint. See [Blocks, items and entities](../README.md#blocks-items-and-entities).
+- **Registering content:** a content file, or `Registry.register(BuiltInRegistries.BLOCK, key, block)` with a `ResourceKey` from your `main` entrypoint. See [Blocks, items and entities](../README.md#blocks-items-and-entities).
 - **Events:** use Quench's, below, or find the vanilla method the Fabric event wraps and `@Inject` into it.
 - **Item group entries:** for blocks and items in a content file, its `tab` and `after`; for ones registered in code, a Mixin into the creative tab's display items builder.
 
@@ -120,7 +120,7 @@ Both run on Quench's API alone.
 
 ### Events
 
-Quench's events are on `main`, and come with the release after 0.1.0-alpha.1. A Fabric callback registered in code becomes a static method marked `@Listen`, which Tongs finds as the mod builds:
+A Fabric callback registered in code becomes a static method marked `@Listen`, which Tongs finds as the mod builds:
 
 ```java
 // Before

@@ -8,7 +8,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 ## At a glance
 
-- **Release:** `0.1.0-alpha.1`, an early alpha for mod developers and people who like measuring things. It's not ready for players yet.
+- **Release:** `0.1.0-alpha.2`, an early alpha for mod developers and people who like measuring things, and the first with [Quench's API](#quenchs-api). It's not ready for players yet.
 - **Minecraft versions:** 26.3, on Java 25. Older versions aren't planned.
 - **What it improves:** startup time and memory, measured against vanilla, Fabric, and Fabric with Sodium, Lithium and FerriteCore. The methodology, every run's raw data and the regressions are published in [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks). Quench has no rendering optimizations yet.
 - **Fabric mods:** Quench doesn't run them, and has no compatibility layer. Mods are built for Quench, with a `quench.mod.json`. Many Fabric mods for 26.x port quickly: [Porting a Fabric mod](docs/porting-from-fabric.md).
