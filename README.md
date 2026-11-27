@@ -713,6 +713,13 @@ The checks run in a worker process on the mod's own Java, 25 for Minecraft 26.x,
 
 [`mods/`](mods) holds real mods that use only Quench's API, so they keep working across Minecraft releases. Tongs finds nothing of Minecraft's in them, and doesn't tie them to a Minecraft version.
 
+The three also run together: in singleplayer, and with a client joining the dedicated server over a real connection. The server leaves Light Overlay out, since it's client-only. In the test runs:
+- Rubies' axe felled a birch on the server.
+- AppleSkin's saturation showed on the client's food bar.
+- Light Overlay's crosses drew.
+
+Neither side logged an error.
+
 ### Rubies
 
 [`mods/rubies`](mods/rubies) is written for Quench: rubies, a block of ruby, a ruby lamp, and a ruby axe that fells whole trees.

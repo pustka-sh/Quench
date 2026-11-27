@@ -96,7 +96,11 @@ public final class DemoActions {
     static void placeTorchWhereLooking(QClient client) {
         Minecraft minecraft = (Minecraft) client;
         IntegratedServer server = minecraft.getSingleplayerServer();
-        if (server == null || minecraft.level == null || !(minecraft.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
+        if (server == null || minecraft.level == null) {
+            ExampleMod.LOGGER.info("Demo: no torch, since this isn't singleplayer");
+            return;
+        }
+        if (!(minecraft.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
             ExampleMod.LOGGER.info("Demo: no block in sight to put a torch by");
             return;
         }
