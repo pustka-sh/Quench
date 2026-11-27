@@ -60,7 +60,7 @@ public final class Events {
      *
      * @return how many listeners were bound
      */
-    public static int bind(List<Entry> entries, boolean client, ClassLoader loader) {
+    public static synchronized int bind(List<Entry> entries, boolean client, ClassLoader loader) {
         Map<EventTypes.EventType<?>, List<Ranked>> byType = new HashMap<>();
         int order = 0;
         for (Entry entry : entries) {
@@ -80,6 +80,7 @@ public final class Events {
             byType.computeIfAbsent(type, t -> new ArrayList<>()).add(new Ranked(entry, listener, order++));
         }
         int bound = 0;
+        BOUND.clear();
         for (EventTypes.EventType<?> type : EventTypes.all()) {
             List<Ranked> listeners = byType.getOrDefault(type, List.of());
             // A type nobody listens to, and never did, is left alone, so its hooks' class isn't even loaded
@@ -87,6 +88,7 @@ public final class Events {
                 install(type, listeners);
                 if (!listeners.isEmpty()) {
                     INSTALLED.add(type);
+                    BOUND.put(type, listeners);
                 }
             }
             bound += listeners.size();
@@ -96,6 +98,39 @@ public final class Events {
 
     /** The event types that have a dispatcher now, so rebinding can take away the ones nobody listens to anymore. */
     private static final java.util.Set<EventTypes.EventType<?>> INSTALLED = new java.util.HashSet<>();
+    /** Each event type's listeners as bound, so the tick profiler can time them and put them back. */
+    private static final Map<EventTypes.EventType<?>, List<Ranked>> BOUND = new HashMap<>();
+    /** Where listeners add up their time while the tick profiler runs; null the rest of the time. */
+    private static ListenerTiming timing;
+
+    /** Where timed listeners add up their time, while the tick profiler runs. */
+    public interface ListenerTiming {
+        /** The counter for one listener's nanoseconds; {@code client} for a client event's. */
+        java.util.concurrent.atomic.LongAdder counter(String modId, String listener, boolean client);
+    }
+
+    /**
+     * Times every listener into the given counters, or with null puts the plain ones back. The
+     * dispatchers are made again either way, so while the profiler is off, firing an event costs
+     * exactly what it did before.
+     */
+    public static synchronized void time(ListenerTiming timing) {
+        Events.timing = timing;
+        BOUND.forEach(Events::install);
+    }
+
+    /** A listener that adds up how long it takes. */
+    private record Timed<E>(Listener<E> listener, java.util.concurrent.atomic.LongAdder nanos) implements Listener<E> {
+        @Override
+        public void accept(E event) {
+            long start = System.nanoTime();
+            try {
+                listener.accept(event);
+            } finally {
+                nanos.add(System.nanoTime() - start);
+            }
+        }
+    }
 
     private record Ranked(Entry entry, Listener<?> listener, int order) {
     }
@@ -112,7 +147,11 @@ public final class Events {
         List<Dispatcher.Bound<E>> bound = new ArrayList<>();
         for (Ranked ranked : sorted) {
             Entry entry = ranked.entry();
-            bound.add(new Dispatcher.Bound<>((Listener) ranked.listener(), entry.receiveCancelled(), entry.modId(), entry.modName(), entry.method()));
+            Listener listener = ranked.listener();
+            if (timing != null) {
+                listener = new Timed<>(listener, timing.counter(entry.modId(), entry.method(), type.client()));
+            }
+            bound.add(new Dispatcher.Bound<>(listener, entry.receiveCancelled(), entry.modId(), entry.modName(), entry.method()));
         }
         type.install().accept(new Dispatcher<>(type.api().getSimpleName(), type.factory(), bound));
     }

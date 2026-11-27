@@ -4,7 +4,7 @@ Quench is a mod loader for Minecraft: Java Edition, built as an alternative to F
 
 Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its tooling compile against Mojang's jar directly, with no remapping step.
 
-> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, events for the server, players and the client, blocks and items registered from data, hooks for the HUD, world overlays, tooltips and key bindings, worker threads with world snapshots, and shared-data interners. The tick profiler comes next.
+> **Status: early development.** The client and the dedicated server both start through Quench. Mods load, their entrypoints run, their Mixins apply and they can register blocks, items and entities, and crash reports name the mod a crash points at. Removing a mod keeps its blocks, items and entities as placeholders, `/quench leftovers` lists or deletes what a removed mod left behind, and worlds are backed up when their mods change. Mods' assets and data load as built-in packs, and texture atlases, models and shaders are cached between launches. For mod developers, Tongs checks mods as they build, decompiles Minecraft for the IDE, writes IntelliJ and VS Code run configurations, and hot-reloads changes into the running game; [`template/`](template) is a mod to start from. Quench's own API, meant to keep working across Minecraft releases, has types for ids, blocks, items, positions, worlds, entities and servers, events for the server, players and the client, blocks and items registered from data, hooks for the HUD, world overlays, tooltips and key bindings, worker threads with world snapshots, and shared-data interners. `/quench profile` shows how much of each tick and frame every mod takes.
 
 ## At a glance
 
@@ -379,7 +379,7 @@ During development, `runClient` and `runServer` load the project being built as 
 
 `sh.pustka.quench.api` is meant to keep working across Minecraft releases. It never names Minecraft's classes, so a mod that uses only the API depends on `"quench-api": "0.1.x"` rather than on a Minecraft version, and shouldn't need a rebuild when Minecraft updates. Mods can still use Minecraft's classes and Mixins as well; Tongs then marks them as tied to one version (see [Build-time checks](#build-time-checks)).
 
-So far it has the types the rest of the API is built on, [events](#events), [blocks and items as data](#blocks-items-and-entities) with behaviors, [rendering hooks](#rendering-hooks), [worker threads](#worker-threads) and [shared data](#shared-data). The tick profiler comes next.
+So far it has the types the rest of the API is built on, [events](#events), [blocks and items as data](#blocks-items-and-entities) with behaviors, [rendering hooks](#rendering-hooks), [worker threads](#worker-threads) and [shared data](#shared-data). The [tick profiler](#tick-profiler) times what each mod's listeners, blocks, items and jobs take.
 
 | Type | What it is |
 | --- | --- |
@@ -507,7 +507,7 @@ Workers.submit(() -> countSolid(area))          // on a worker thread
 - **Snapshots:** `QWorld.snapshot(from, to)` copies the blocks and light of the area's 16-block sections, as Minecraft keeps them packed, so it's quick; any thread can read the copy. It copies only chunks already loaded, never loading any, and it's taken on the world's own thread.
 - **Handing back:** `thenOnMain` runs on the thread that submitted the job, the server's or the client's, at its next chance. `onFailure` gets what a job threw; without one, the failure is logged naming the mod, and the game carries on. `cancel()` stops a job, and its callbacks don't run.
 - **The pool:** half as many threads as the machine has cores, at least one, below the game's own threads' priority; `-Dquench.workers=N` sets how many. It starts with the first job, so a game where no mod submits any has no worker threads.
-- **Counted:** each job's time counts toward the mod that submitted it, for the tick profiler.
+- **Counted:** each job's time counts toward the mod that submitted it, for the [tick profiler](#tick-profiler).
 
 The example mod's demo counts the blocks around a player who joins, on a worker. In its test run, the 35,937 blocks were counted on `Quench Worker-1`, and the player was told 22,228 were solid from the server thread.
 
@@ -522,7 +522,7 @@ shape = SHAPES.intern(shape);
 
 - **Interners:** a weak one keeps a value only while something else uses it, for values that come and go; a strong one keeps every value, for a fixed set. Values must be immutable and compare by what they hold, as records do. Both are safe from any thread.
 - **Shared by every mod:** `SharedData.list`, `map` and `string` give the one unmodifiable copy with those contents, the same one any other mod gets.
-- **Counted:** each interner belongs to the mod that made it, with how many values it holds and how many copies it saved, for Quench's memory report.
+- **Counted:** each interner belongs to the mod that made it, with how many values it holds and how many copies it saved, for the [tick profiler](#tick-profiler)'s report.
 
 ### Blocks, items and entities
 
@@ -722,6 +722,30 @@ The example mod crashes on purpose to try this out: `-Dexamplemod.crash=init` in
 A listener that throws, or one Quench can't bind, is strong evidence too: Quench names the mod and the listener, as it does for an entrypoint.
 
 Not done yet: restarting the game without the mod, since the launcher starts it, and blaming a listener that ran just before a crash in vanilla code.
+
+## Tick profiler
+
+`/quench profile` shows how much of each server tick, and each frame on the client, every mod takes. It runs for 10 seconds, or `/quench profile <seconds>` for 1 to 300. It needs gamemaster permission (level 2), as `/gamemode` does, so in singleplayer, cheats must be on. The report goes to the chat and to a file in `.quench/profiles` in the game folder. This one is from the example mod's demo, 3 seconds in singleplayer just after joining:
+
+```
+Quench profile: 3.1 s, 64 server ticks taking 12.73 ms each on average
+Server thread, per tick, the most first, from 60 samples:
+  Minecraft and Java: 100.0% of samples
+  Example Mod (examplemod): 0.029 ms in listeners, 0.000 ms in blocks and items; 0.0% of samples
+    its slowest listener: com.example.ExampleListeners.onWorldTick, 0.018 ms per tick
+Render thread, per frame over about 184 frames, from 94 samples:
+  Minecraft and Java: 97.9% of samples
+  Example Mod (examplemod): 0.130 ms in listeners, 0.000 ms in blocks and items; 2.1% of samples
+    its slowest listener: com.example.ExampleListeners.onHud, 0.084 ms per frame
+```
+
+- **Timed exactly:** each mod's listeners, its blocks' and items' behaviors, and its jobs on worker threads. While a session runs, Quench swaps listeners and behaviors for copies that time themselves, and puts the plain ones back when it ends, so nothing is timed while no session runs. Using a block or an item, and stepping on a block, also happen on the client, and that time counts on the render thread.
+- **Sampled:** for what Quench doesn't call itself, such as Mixins, Java Flight Recorder looks at the server and render threads every 10 ms. A sample counts toward the mod nearest the top of the stack, by its own classes or a Mixin handler it added. Quench's own code counts toward the mod it was working for, such as a HUD canvas drawing for a listener, and toward Quench only when no mod is below it. Samples see only Java code, so a frame's time in the graphics driver isn't in them. A few seconds give a few dozen samples, so for small shares, profile for longer.
+- **Ticks:** the tick time is the server's own record of each tick that ran during the session.
+- **Mods with nothing measured,** such as ones whose listeners didn't run, are counted at the end of each section.
+- **Also in the report:** each mod's time on worker threads, and what its [shared-data](#shared-data) interners hold.
+
+On a dedicated server, the report has no render thread. If the Java running the game has no Flight Recorder, the report says so and has only what was timed.
 
 ## Memory
 
@@ -954,7 +978,7 @@ Today Quench makes these changes:
 - It reads saved item stacks through Anneal, for its item placeholders.
 - It lets Anneal swap a saved entity's data before the entity is created, for its entity placeholders.
 - It checks a world's mod list before the world loads, for Anneal's backups.
-- It adds Quench's own commands, such as `/quench leftovers`.
+- It adds Quench's own commands, such as `/quench leftovers` and `/quench profile`.
 - It loads mods' assets and data as built-in packs.
 - It lets the atlas cache record each sprite as it's made, and build atlases from its cache.
 - It lets the model cache answer block model parsing, block grouping and geometry baking, and save what the game made.

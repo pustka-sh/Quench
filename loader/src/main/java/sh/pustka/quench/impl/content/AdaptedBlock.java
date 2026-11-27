@@ -39,12 +39,22 @@ public final class AdaptedBlock extends Block {
      */
     private static final ThreadLocal<List<Property<?>>> MAKING = new ThreadLocal<>();
 
-    private final @Nullable BlockBehavior behavior;
+    private final @Nullable BlockBehavior original;
+    /** The behavior, or while the tick profiler runs, a copy that times it; read once per call. */
+    private volatile @Nullable BlockBehavior behavior;
 
     AdaptedBlock(BlockBehaviour.Properties settings, List<Property<?>> properties, @Nullable BlockBehavior behavior) {
         super(making(settings, properties));
         MAKING.remove();
+        this.original = behavior;
         this.behavior = behavior;
+    }
+
+    /** Times the behavior into the counters, or with null puts the plain one back. */
+    void time(TimedBehaviors.@Nullable Counters counters) {
+        if (original != null) {
+            behavior = counters == null ? original : new TimedBehaviors.Block(original, counters);
+        }
     }
 
     private static BlockBehaviour.Properties making(BlockBehaviour.Properties settings, List<Property<?>> properties) {
@@ -76,6 +86,7 @@ public final class AdaptedBlock extends Block {
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hitResult) {
+        BlockBehavior behavior = this.behavior;
         if (behavior == null) {
             return super.useWithoutItem(state, level, pos, player, hitResult);
         }
@@ -85,6 +96,7 @@ public final class AdaptedBlock extends Block {
     @Override
     protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
         super.onPlace(state, level, pos, oldState, movedByPiston);
+        BlockBehavior behavior = this.behavior;
         if (behavior != null && level instanceof ServerLevel) {
             behavior.placed((QServerWorld) (Object) level, (QPos) (Object) pos, (QBlockState) (Object) state, (QBlockState) (Object) oldState);
         }
@@ -93,6 +105,7 @@ public final class AdaptedBlock extends Block {
     @Override
     protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block block, @Nullable Orientation orientation, boolean movedByPiston) {
         super.neighborChanged(state, level, pos, block, orientation, movedByPiston);
+        BlockBehavior behavior = this.behavior;
         if (behavior != null && level instanceof ServerLevel) {
             behavior.neighborChanged((QServerWorld) (Object) level, (QPos) (Object) pos, (QBlockState) (Object) state);
         }
@@ -100,6 +113,7 @@ public final class AdaptedBlock extends Block {
 
     @Override
     protected void randomTick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+        BlockBehavior behavior = this.behavior;
         if (behavior != null) {
             behavior.randomTick((QServerWorld) (Object) level, (QPos) (Object) pos, (QBlockState) (Object) state);
         }
@@ -108,6 +122,7 @@ public final class AdaptedBlock extends Block {
     @Override
     public void stepOn(Level level, BlockPos pos, BlockState onState, Entity entity) {
         super.stepOn(level, pos, onState, entity);
+        BlockBehavior behavior = this.behavior;
         if (behavior != null) {
             behavior.steppedOn((QWorld) (Object) level, (QPos) (Object) pos, (QBlockState) (Object) onState, (QEntity) (Object) entity);
         }

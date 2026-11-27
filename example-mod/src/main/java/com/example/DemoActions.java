@@ -8,6 +8,7 @@ import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -41,6 +42,12 @@ import sh.pustka.quench.api.world.QWorld;
  */
 final class DemoActions {
     private DemoActions() {
+    }
+
+    /** Runs {@code /quench profile 3} on the player's server, as an operator would; its report goes to the server's log. */
+    static void profile(QPlayer player) {
+        MinecraftServer server = ((ServerPlayer) player).level().getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "quench profile 3");
     }
 
     /** Places a ruby lamp beside the player and uses it as their right-click would, which runs its RubyLamp behavior. */

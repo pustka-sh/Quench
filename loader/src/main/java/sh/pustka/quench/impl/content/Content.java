@@ -37,6 +37,7 @@ import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.material.MapColor;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -71,7 +72,30 @@ public final class Content {
         }
     }
 
+    /** Every block with a behavior, and the mod it's from, so the tick profiler can time them. */
+    private static final List<Map.Entry<String, AdaptedBlock>> BLOCKS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final List<Map.Entry<String, AdaptedItem>> ITEMS = new java.util.concurrent.CopyOnWriteArrayList<>();
+
     private Content() {
+    }
+
+    /** Where the tick profiler adds up each mod's block and item behaviors: on the server, or the client. */
+    public interface BehaviorTiming {
+        java.util.concurrent.atomic.LongAdder counter(String modId, boolean client);
+    }
+
+    /** Times every block's and item's behavior into its mod's counters, or with null puts the plain ones back. */
+    public static void time(@Nullable BehaviorTiming timing) {
+        for (Map.Entry<String, AdaptedBlock> block : BLOCKS) {
+            block.getValue().time(counters(timing, block.getKey()));
+        }
+        for (Map.Entry<String, AdaptedItem> item : ITEMS) {
+            item.getValue().time(counters(timing, item.getKey()));
+        }
+    }
+
+    private static TimedBehaviors.@Nullable Counters counters(@Nullable BehaviorTiming timing, String modId) {
+        return timing == null ? null : new TimedBehaviors.Counters(timing.counter(modId, false), timing.counter(modId, true));
     }
 
     /** Registers each mod's content in turn; the first mod with problems stops it, with all of that mod's problems. */
@@ -171,6 +195,9 @@ public final class Content {
             block = new Block(settings);
         } else {
             AdaptedBlock adapted = new AdaptedBlock(settings, properties, behavior);
+            if (behavior != null) {
+                BLOCKS.add(Map.entry(mod.id(), adapted));
+            }
             BlockState state = adapted.defaultBlockState();
             for (Map.Entry<String, String> value : def.defaults().entrySet()) {
                 state = withValue(state, byName.get(value.getKey()), value.getValue());
@@ -202,7 +229,14 @@ public final class Content {
         if (settings == null || problems.size() > before) {
             return false;
         }
-        Item item = behavior == null ? new Item(settings) : new AdaptedItem(settings, behavior);
+        Item item;
+        if (behavior == null) {
+            item = new Item(settings);
+        } else {
+            AdaptedItem adapted = new AdaptedItem(settings, behavior);
+            ITEMS.add(Map.entry(mod.id(), adapted));
+            item = adapted;
+        }
         Registry.register(BuiltInRegistries.ITEM, key, item);
         place(def, item, where, problems);
         return true;

@@ -70,6 +70,16 @@ public final class QuenchCrashes {
         }
     }
 
+    /**
+     * Whose code a stack frame is, as crash reports decide it: a mod's id for its own class or a
+     * Mixin handler it injected, {@code quench} for Quench's own game-side code, or null for
+     * Minecraft's, Java's and libraries'. The tick profiler sorts its samples with it.
+     */
+    public static String ownerOfFrame(String className, String methodName) {
+        String owner = SOURCES.ownerOf(CrashBlame.outerName(className));
+        return owner != null ? owner : CrashBlame.injectedBy(methodName, SOURCES);
+    }
+
     /** Called at the start of the patched {@code CrashReport.getFriendlyReport}, with its extra header lines. */
     public static List<String> headerLines(CrashReport report, List<String> lines) {
         try {

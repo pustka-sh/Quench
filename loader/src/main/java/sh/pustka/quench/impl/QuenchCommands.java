@@ -7,10 +7,11 @@ import net.minecraft.commands.Commands;
 
 import sh.pustka.quench.impl.anneal.Anneal;
 import sh.pustka.quench.impl.anneal.LeftoversCommand;
+import sh.pustka.quench.impl.profile.ProfileCommand;
 
 /**
- * Quench's own commands, under {@code /quench}. For now that's {@code /quench leftovers}, which
- * needs Anneal, so without it there's no {@code /quench} at all.
+ * Quench's own commands, under {@code /quench}: {@code /quench profile}, the tick profiler, and,
+ * with Anneal on, {@code /quench leftovers}.
  */
 public final class QuenchCommands {
     private QuenchCommands() {
@@ -18,13 +19,13 @@ public final class QuenchCommands {
 
     /** Called by the patched {@code Commands} constructor, once vanilla's commands are in. */
     public static void register(Commands commands, Commands.CommandSelection selection, CommandBuildContext context) {
-        if (!Anneal.active()) {
-            return;
-        }
-        // Like /fill or /kill, it changes the world, so it takes the same permission
+        // Like /fill or /kill: leftovers changes the world, and the profiler costs the server time while it runs
         LiteralArgumentBuilder<CommandSourceStack> quench = Commands.literal("quench")
                 .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS));
-        LeftoversCommand.register(quench);
+        if (Anneal.active()) {
+            LeftoversCommand.register(quench);
+        }
+        ProfileCommand.register(quench);
         commands.getDispatcher().register(quench);
     }
 }

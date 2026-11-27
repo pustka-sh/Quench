@@ -95,6 +95,7 @@ public final class ExampleListeners {
                     event.player().breakBlock(ruby) ? "broken" : "refused, and it's still " + world.blockState(ruby).block().id());
             DemoActions.useLamp(event.player(), world);
             countBlocksOnAWorker(event.player(), world);
+            DemoActions.profile(event.player());
         }
     }
 

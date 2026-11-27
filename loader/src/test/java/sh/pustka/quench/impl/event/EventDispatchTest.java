@@ -131,6 +131,28 @@ class EventDispatchTest {
         assertTrue(e.getMessage().contains("listens to com.example.MadeUpEvent"), e.getMessage());
     }
 
+    /** While the tick profiler runs, listeners time themselves; afterwards the plain ones are back. */
+    @Test
+    void theProfilerTimesListenersOnlyWhileItRuns() {
+        Events.bind(List.of(entry("alpha", "count", Priority.NORMAL)), false, getClass().getClassLoader());
+        java.util.concurrent.atomic.LongAdder nanos = new java.util.concurrent.atomic.LongAdder();
+        List<String> asked = new ArrayList<>();
+
+        Events.time((mod, listener, client) -> {
+            asked.add(mod + " " + listener + " " + client);
+            return nanos;
+        });
+        ServerHooks.tickStart(null);
+        long timed = nanos.sum();
+        Events.time(null);
+        ServerHooks.tickStart(null);
+
+        assertEquals(List.of("alpha " + Listeners.class.getName() + ".count false"), asked);
+        assertTrue(timed > 0, "the timed listener added its time");
+        assertEquals(timed, nanos.sum(), "once the profiler stops, nothing is timed");
+        assertEquals(2, count);
+    }
+
     /** A dedicated server never loads a client listener's class, which may use client-only code. */
     @Test
     void clientListenersAreLeftOutOnADedicatedServer() {

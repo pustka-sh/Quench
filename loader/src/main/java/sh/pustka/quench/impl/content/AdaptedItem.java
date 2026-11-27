@@ -20,11 +20,19 @@ import sh.pustka.quench.api.world.QWorld;
 public final class AdaptedItem extends Item {
     private static final QDirection[] DIRECTIONS = QDirection.values();
 
-    private final ItemBehavior behavior;
+    private final ItemBehavior original;
+    /** The behavior, or while the tick profiler runs, a copy that times it; read once per call. */
+    private volatile ItemBehavior behavior;
 
     AdaptedItem(Item.Properties properties, ItemBehavior behavior) {
         super(properties);
+        this.original = behavior;
         this.behavior = behavior;
+    }
+
+    /** Times the behavior into the counters, or with null puts the plain one back. */
+    void time(TimedBehaviors.@org.jspecify.annotations.Nullable Counters counters) {
+        behavior = counters == null ? original : new TimedBehaviors.Item(original, counters);
     }
 
     private static QHand hand(InteractionHand hand) {

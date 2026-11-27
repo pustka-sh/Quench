@@ -53,9 +53,10 @@ public final class ServerHooks {
         fire(started, server);
     }
 
-    /** At the start of {@code MinecraftServer.stopServer}. */
+    /** At the start of {@code MinecraftServer.stopServer}; a tick profiler session still running reports what it has. */
     public static void stopping(MinecraftServer server) {
         fire(stopping, server);
+        sh.pustka.quench.impl.profile.Profiler.serverStopping(server);
     }
 
     /** At the end of {@code MinecraftServer.stopServer}, once the worlds are saved and closed. */
