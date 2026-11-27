@@ -186,7 +186,7 @@ Measured again on 2026-11-27, after [Quench's API](#quenchs-api) went in. Each f
 | Fabric, CPU time | 30.3 s | 41.3 s | 46.0 s |
 
 - **The API's gate:** with 50 mods, Quench reaches the title screen in 5.59 s, well inside the 20-second budget. It holds 37% less heap than Fabric (175 MB against 277 MB) and uses 40% less CPU.
-- **Slower than on 2026-11-14:** Quench took 0.3–0.4 s longer at every count, while Fabric came out faster than then. Almost all of it is between Minecraft's `main` and the resource reload: 3.02 s with no mods, against 2.79 s then. The no-mods profile is slower too, and the generated mods don't use the API, so the cost is in Quench itself. Which change since then costs it isn't known yet.
+- **Against 2026-11-14:** Quench came out 0.3–0.4 s slower at every count, while Fabric came out faster, so Quench's lead narrowed: by 0.8 s with no mods and 1.3 s with 50 or 200. Quench's difference is almost all between Minecraft's `main` and the resource reload: 3.02 s with no mods, against 2.79 s then. The generated mods don't use the API, so if it's real, it's in Quench itself. Times drift between sessions by up to half a second, though. Only a session where the 2026-11-14 build takes turns with today's can say how much of it is Quench's.
 
 ### In-game benchmark
 
