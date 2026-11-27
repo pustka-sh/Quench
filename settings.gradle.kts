@@ -13,7 +13,7 @@ rootProject.name = "quench"
 include("loader")
 include("example-mod")
 // Real mods on Quench's API: one written for it, and two ported from Fabric
-include("mods:rubies", "mods:appleskin")
+include("mods:rubies", "mods:appleskin", "mods:lightoverlay")
 // The startup benchmark: the harness itself, and one launch profile per loader it compares
 include("bench", "bench:vanilla", "bench:quench", "bench:fabric")
 // A set of generated mods for timing startup with many mods, and the profiles that load them

@@ -65,6 +65,16 @@ public interface QWorld {
         return WorldAdapter.isHardcore(this);
     }
 
+    /** The lowest y a block can be at in this dimension, such as -64 in the overworld. */
+    default int minY() {
+        return WorldAdapter.minY(this);
+    }
+
+    /** The highest y a block can be at in this dimension, such as 319 in the overworld. */
+    default int maxY() {
+        return WorldAdapter.maxY(this);
+    }
+
     /** How many ticks this world has run, counting up even while the time of day is changed. */
     default long gameTime() {
         return WorldAdapter.gameTime(this);

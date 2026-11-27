@@ -8,7 +8,11 @@ import sh.pustka.quench.api.world.QPos;
  * Colors are ARGB, such as {@code 0xFFFF0000} for opaque red.
  */
 public interface WorldOverlay {
+    /** A line 3 pixels wide, as Minecraft draws its own debug lines. */
     void line(double x1, double y1, double z1, double x2, double y2, double z2, int color);
+
+    /** A line the given number of pixels wide. */
+    void line(double x1, double y1, double z1, double x2, double y2, double z2, int color, float width);
 
     /** The edges of a block's cube. */
     void box(QPos pos, int color);

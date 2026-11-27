@@ -14,6 +14,7 @@ import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -27,6 +28,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 import sh.pustka.quench.api.QId;
 import sh.pustka.quench.api.block.QBlockState;
+import sh.pustka.quench.api.world.QDirection;
 import sh.pustka.quench.api.world.QPos;
 import sh.pustka.quench.api.world.QWorld;
 import sh.pustka.quench.api.world.WorldSnapshot;
@@ -229,6 +231,11 @@ public final class SnapshotAdapter {
 
         private static double height(VoxelShape shape) {
             return shape.isEmpty() ? 0 : shape.max(Direction.Axis.Y);
+        }
+
+        @Override
+        public boolean isFaceFull(int x, int y, int z, QDirection face) {
+            return Block.isFaceFull(state(x, y, z).getCollisionShape(this, new BlockPos(x, y, z)), PosAdapter.vanilla(face));
         }
 
         @Override

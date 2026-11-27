@@ -23,7 +23,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 | [`loader/`](loader) | The Quench loader (`sh.pustka.quench`): launch entries, game class loader and class patching |
 | [`tongs/`](tongs) | Tongs (`sh.pustka.tongs`), the Gradle plugin for Quench mods: sets up Minecraft, checks and runs the mod, and hot-reloads it |
 | [`example-mod/`](example-mod) | A test project that uses Tongs and runs the game through Quench |
-| [`mods/`](mods) | Real mods on Quench's API alone: [Rubies](mods/rubies), written for it, and [AppleSkin](mods/appleskin), ported from Fabric; see [Mods on Quench](#mods-on-quench) |
+| [`mods/`](mods) | Real mods on Quench's API alone: [Rubies](mods/rubies), written for it, and [AppleSkin](mods/appleskin) and [Light Overlay](mods/lightoverlay), ported from Fabric; see [Mods on Quench](#mods-on-quench) |
 | [`template/`](template) | A mod to start from, as its own Gradle build: one Mixin, a CI workflow and a README; see [Starting a new mod](#starting-a-new-mod) |
 | [`bench/`](bench) | The benchmark: a harness, a probe agent, one launch profile per configuration it compares, and a generator for test mods. Published results are in [quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) |
 | [`docs/`](docs) | Guides: [porting a Fabric mod](docs/porting-from-fabric.md) |
@@ -389,7 +389,7 @@ So far it has the types the rest of the API is built on, [events](#events), [blo
 | `QBlock`, `QBlockState`, `QProperty` | Kinds of block, blocks as placed, and the properties their states vary by |
 | `QItem`, `QItemStack`, `QFood` | Kinds of item, stacks of them, and what eating one does: its food, saturation and effects |
 | `QPos`, `QMutablePos`, `QDirection` | Block positions, and the six directions |
-| `QWorld`, `QServerWorld`, `QDifficulty` | A dimension as the client or the server sees it, with its difficulty; the server's can be changed |
+| `QWorld`, `QServerWorld`, `QDifficulty` | A dimension as the client or the server sees it, with its difficulty and the heights blocks can be at; the server's can be changed |
 | `QEntity`, `QLivingEntity`, `QPlayer`, `QHand` | Entities, ones with health and effects, players with their food, and their hands |
 | `QServer` | The dedicated server, or singleplayer's, and its game rules |
 | `QClient` | The game client, and the world and player it shows |
@@ -510,7 +510,7 @@ static void onTooltip(ItemTooltipEvent event) {
   - part of a texture that isn't a sprite, such as a mod's sheet of icons;
   - anything at another scale, such as smaller text.
 - **Status bars:** `HudBarEvent.Pre` and `Post` fire around the health and food bars as Minecraft draws them, with where the bar's icons are: its left and right edges, its top, and how far apart rows of hearts are. Mods draw under a bar in `Pre` and over it in `Post`, lined up with its icons, and cancelling `Pre` leaves Minecraft's bar out. A bar Minecraft doesn't draw fires neither, such as food in creative mode. `QClient.hudTicks()` is the HUD's own tick count, which its animations go by, such as the hearts shaking when health is low.
-- **The world:** `WorldOverlayEvent` fires each client tick in a world, and draws lines, block outlines and text in world coordinates. What it draws shows until the next tick's replaces it. Underneath, these are Minecraft 26.3's own gizmos, its debug drawing, which it draws every frame whether or not a debug screen is on.
+- **The world:** `WorldOverlayEvent` fires each client tick in a world, and draws lines of any width, block outlines and text in world coordinates. What it draws shows until the next tick's replaces it. Underneath, these are Minecraft 26.3's own gizmos, its debug drawing, which it draws every frame whether or not a debug screen is on.
 - **Tooltips:** `ItemTooltipEvent` adds lines to the end of an item's tooltip, in any color, and images, which the tooltip makes room for and which draw each frame it shows. `QClient.textWidth(text)` says how wide text is, to size an image with text in it. An item that hides its tooltip doesn't fire the event, as Minecraft hides the tooltip outside creative mode. `QClient.isShiftDown()` and `isControlDown()` say whether a player holds Shift or Control, such as for a tooltip's details.
 - **Key bindings:** `QKeyBinding.register("key.examplemod.toggle_hud", 71, "examplemod:example")` from a client entrypoint adds a binding that players can change in Controls, under its own category. `wasPressed()` says whether it was pressed since it was last asked, and `isHeld()` whether it's down now. Keys are GLFW's key codes: 71 is G. The binding's name and its category, `key.category.examplemod.example`, are translated from the mod's language file.
 
@@ -533,7 +533,7 @@ Workers.submit(() -> countSolid(area))          // on a worker thread
 
 - **Snapshots:** `QWorld.snapshot(from, to)` copies the blocks, light and biomes of the area's 16-block sections, as Minecraft keeps them packed, so it's quick; any thread can read the copy. It copies only chunks already loaded, never loading any, and it's taken on the world's own thread.
 - **Minecraft's own rules on a worker:** a snapshot answers with Minecraft's rules, run on the copy:
-  - how tall a block's collision shape is, and how tall it's outlined;
+  - how tall a block's collision shape is, how tall it's outlined, and whether its collision covers a whole face, as a carpet covers its bottom;
   - whether a mob of a given type could stand on a block to spawn, such as a zombie, which can't on glass, leaves or a bottom slab;
   - the biome, blended where biomes meet as Minecraft blends them.
 
@@ -744,6 +744,32 @@ The checks run in a worker process on the mod's own Java, 25 for Minecraft 26.x,
 Its tests cover the settings file and the health estimate. `./gradlew :mods:appleskin:runClient` plays with it. With the example mod's jar in its run folder's `mods` and the game started with `-Dexamplemod.demo=food`, each player comes in hungry and hurt, holding cooked beef, and two screenshots go to `run/screenshots`. In the test runs:
 - **In singleplayer:** the food bar showed the 1.5 exhaustion and the saturation, and drumsticks and hearts flashed for what the beef gives. The beef's tooltip image is 49 by 20.
 - **On the dedicated server:** with natural regeneration off, no hearts flashed, since beef then restores no health. Minecraft never sends exhaustion, so the exhaustion shown came through AppleSkin's message.
+
+### Light Overlay
+
+[`mods/lightoverlay`](mods/lightoverlay) is [Light Overlay](https://github.com/shedaniel/LightOverlay) by shedaniel, ported from its Fabric version for 1.21.6 (12.0.0, commit 1eb139b), the newest upstream has. F7 shows where monsters can spawn around the player, with a cross on each block they could spawn on:
+- red where it's dark;
+- yellow where a little light from blocks reaches;
+- blue where the sky lights it, so it's dark only at night.
+
+Its settings can show the light levels as numbers instead.
+
+- **Worked out on Quench's workers:** Light Overlay works in chunks 16 blocks wide and 32 tall, nearest first. Upstream reads the live world from a thread pool of its own. The port takes a snapshot of each chunk on the client's thread and works it out on Quench's workers, and the result comes back to the client's thread.
+- **What its Minecraft and Fabric parts became:**
+  - Its Mixin into the network connection, which queued chunks again as packets changed blocks or light, is `ClientSectionChangeEvent`.
+  - Its render pipeline is `WorldOverlayEvent` lines, drawn once a client tick, and its numbers are text that faces the camera rather than lying on the ground.
+  - Its key is a `QKeyBinding`.
+  - Its spawn check, which uses an entity type made up with `Unsafe`, is `WorldSnapshot.canSpawnOn` with a zombie's rules.
+- **Changed by the port:**
+  - Chunks aren't picked by whether they're in view, since the API has no view frustum.
+  - A chunk that changes while it's being worked out is worked out again, since its snapshot is from before the change.
+- **Left out:** the Forge and NeoForge versions, the settings screen and its Mod Menu entry, the F3 lines, and mushroom biomes from other mods, as the API has no biome tags. Its settings stay in `config/lightoverlay.properties`.
+- **New in Quench for it:** a width for `WorldOverlay.line`, `WorldSnapshot.isFaceFull` for the number mode, and `QWorld.minY()` and `maxY()`.
+
+The port's [README](mods/lightoverlay/README.md) lists what it changed, as upstream's license asks. With the example mod's jar in its run folder's `mods` and the game started with `-Dexamplemod.demo=overlay`, singleplayer presses F7, then places a torch where the player looks. Screenshots are taken before and after the torch. In the test runs:
+- **Crosses:** blue crosses lay on the grass and sand in daylight, and the torch's light cleared them. That came through `ClientSectionChangeEvent` and a fresh worker job.
+- **Numbers:** the number went from a dark red 0 to a dark green 12.
+- **Without caching:** worked out on the client's thread each tick, as upstream does, the crosses showed and cleared the same way.
 
 ## World safety: Anneal
 
@@ -1089,3 +1115,5 @@ Quench never redistributes Minecraft. Tongs downloads the game from Mojang on yo
 Quench doesn't have a license yet. Until it has one, its source is public to read, but no license is granted to copy, modify or redistribute it. [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) is under the MIT License.
 
 [`mods/appleskin`](mods/appleskin) is ported from [AppleSkin](https://github.com/squeek502/AppleSkin) by squeek502, which is released into the public domain under the Unlicense. Its license is kept beside it, in [`mods/appleskin/LICENSE`](mods/appleskin/LICENSE).
+
+[`mods/lightoverlay`](mods/lightoverlay) is ported from [Light Overlay](https://github.com/shedaniel/LightOverlay) by shedaniel, which is under the Apache License 2.0. That license is kept beside it, in [`mods/lightoverlay/LICENSE`](mods/lightoverlay/LICENSE). Each file the port changed says so at its top, and the port's [README](mods/lightoverlay/README.md) lists the rest of its changes.

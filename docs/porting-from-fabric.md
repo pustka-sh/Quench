@@ -112,7 +112,11 @@ The most common replacements:
 - **Events:** use Quench's, below, or find the vanilla method the Fabric event wraps and `@Inject` into it.
 - **Item group entries:** for blocks and items in a content file, its `tab` and `after`; for ones registered in code, a Mixin into the creative tab's display items builder.
 
-For a whole mod ported this way, see [`mods/appleskin`](../mods/appleskin) and the README's [AppleSkin](../README.md#appleskin): its Mixins became `HudBarEvent`, `ClientTickEvent` and `ItemTooltipEvent` listeners, and its network payloads `MessageType`s, so it runs on Quench's API alone.
+For whole mods ported this way, see the README's [AppleSkin](../README.md#appleskin) and [Light Overlay](../README.md#light-overlay):
+- AppleSkin's Mixins became `HudBarEvent`, `ClientTickEvent` and `ItemTooltipEvent` listeners, and its network payloads `MessageType`s.
+- Light Overlay's thread pool became Quench's workers reading snapshots, and its packet Mixin `ClientSectionChangeEvent`.
+
+Both run on Quench's API alone.
 
 ### Events
 

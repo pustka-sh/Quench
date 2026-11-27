@@ -88,6 +88,14 @@ public final class WorldAdapter {
         };
     }
 
+    public static int minY(QWorld world) {
+        return vanilla(world).getMinY();
+    }
+
+    public static int maxY(QWorld world) {
+        return vanilla(world).getMaxY();
+    }
+
     public static boolean isHardcore(QWorld world) {
         return vanilla(world).getLevelData().isHardcore();
     }

@@ -5,15 +5,20 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
@@ -22,6 +27,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 
 import sh.pustka.quench.api.client.QClient;
 import sh.pustka.quench.api.world.QWorld;
@@ -63,6 +72,43 @@ public final class DemoActions {
                 tooltipComponents(minecraft, hidden), minecraft.player.getFoodData().getFoodLevel(), minecraft.player.getFoodData().getSaturationLevel(),
                 minecraft.player.getHealth());
         Screenshot.grab(minecraft, false);
+    }
+
+    /** Presses a key as a player would: the key bindings on it each see one press. Keys are GLFW's codes, 296 for F7. */
+    static void pressKey(int key) {
+        KeyMapping.click(InputConstants.Type.KEYBOARD.getOrCreate(key));
+    }
+
+    /** Turns the player to look down at the ground ahead, for a screenshot of what's drawn on it. */
+    static void lookDown(QClient client) {
+        Player player = ((Minecraft) client).player;
+        if (player != null) {
+            player.setXRot(55);
+        }
+    }
+
+    /** A screenshot, as F2 takes. */
+    static void screenshot(QClient client) {
+        Screenshot.grab((Minecraft) client, false);
+    }
+
+    /** In singleplayer: a torch against the face of the block the player looks at, placed by the server as if they'd placed it. */
+    static void placeTorchWhereLooking(QClient client) {
+        Minecraft minecraft = (Minecraft) client;
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        if (server == null || minecraft.level == null || !(minecraft.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
+            ExampleMod.LOGGER.info("Demo: no block in sight to put a torch by");
+            return;
+        }
+        BlockPos pos = hit.getBlockPos().relative(hit.getDirection());
+        ResourceKey<Level> dimension = minecraft.level.dimension();
+        server.execute(() -> {
+            ServerLevel level = server.getLevel(dimension);
+            if (level != null && level.getBlockState(pos).isAir()) {
+                level.setBlock(pos, Blocks.TORCH.defaultBlockState(), Block.UPDATE_ALL);
+                ExampleMod.LOGGER.info("Demo: a torch at ({}, {}, {}), where the player looks", pos.getX(), pos.getY(), pos.getZ());
+            }
+        });
     }
 
     /** As Minecraft makes the components it draws for an item's tooltip: text lines, and mods' images. */

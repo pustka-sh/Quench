@@ -44,10 +44,13 @@ import sh.pustka.quench.api.world.WorldSnapshot;
  * <p>{@code -Dexamplemod.demo=events} also makes each player who joins break the block they stand
  * on, so the block events can be tried without playing. {@code -Dexamplemod.demo=food} brings each
  * player in hungry and hurt, holding cooked beef, for a food HUD mod such as AppleSkin to show.
+ * {@code -Dexamplemod.demo=overlay}, in singleplayer, presses F7, Light Overlay's key, and takes
+ * screenshots of the ground before and after a torch is placed where the player looks.
  */
 public final class ExampleListeners {
     private static final boolean DEMO = "events".equals(System.getProperty("examplemod.demo"));
     private static final boolean FOOD_DEMO = "food".equals(System.getProperty("examplemod.demo"));
+    private static final boolean OVERLAY_DEMO = "overlay".equals(System.getProperty("examplemod.demo"));
     private static final Map<QId, Integer> WORLD_TICKS = new HashMap<>();
     private static final QId XP_BACKGROUND = QId.of("minecraft", "hud/experience_bar_background");
     private static final QId XP_PROGRESS = QId.of("minecraft", "hud/experience_bar_progress");
@@ -179,6 +182,19 @@ public final class ExampleListeners {
                 DemoActions.checkFood(event.client());
             } else if (demoTicks == 77) {
                 DemoActions.showHeldTooltip(event.client(), false);
+            }
+        }
+        if (OVERLAY_DEMO && event.client().world().isPresent()) {
+            demoTicks++;
+            // F7, then the ground before and after a torch lights it
+            if (demoTicks == 20) {
+                DemoActions.lookDown(event.client());
+                DemoActions.pressKey(296);
+                ExampleMod.LOGGER.info("Demo: pressed F7, Light Overlay's key");
+            } else if (demoTicks == 80 || demoTicks == 140) {
+                DemoActions.screenshot(event.client());
+            } else if (demoTicks == 100) {
+                DemoActions.placeTorchWhereLooking(event.client());
             }
         }
     }

@@ -49,4 +49,10 @@ public interface WorldSnapshot {
      * @throws IllegalArgumentException for an entity type there isn't
      */
     boolean canSpawnOn(int x, int y, int z, QId entityType);
+
+    /**
+     * Whether the block there stops things passing through all of one face of its cube: every face
+     * of a full block, the bottom of a bottom slab or a carpet, and none of a fence's.
+     */
+    boolean isFaceFull(int x, int y, int z, QDirection face);
 }

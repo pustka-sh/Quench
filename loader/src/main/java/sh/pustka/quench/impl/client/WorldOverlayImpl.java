@@ -27,6 +27,11 @@ public final class WorldOverlayImpl implements WorldOverlay {
     }
 
     @Override
+    public void line(double x1, double y1, double z1, double x2, double y2, double z2, int color, float width) {
+        Gizmos.line(new Vec3(x1, y1, z1), new Vec3(x2, y2, z2), color, width);
+    }
+
+    @Override
     public void box(QPos pos, int color) {
         Gizmos.cuboid((BlockPos) (Object) pos, GizmoStyle.stroke(color));
     }
