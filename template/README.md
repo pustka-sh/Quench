@@ -2,7 +2,13 @@
 
 A starting point for a [Quench](https://github.com/pustka-sh/Quench) mod for Minecraft 26.3. It builds with Tongs, Quench's Gradle plugin, which downloads Minecraft from Mojang, runs it through Quench, checks the mod as it builds, and swaps changes into the running game.
 
-The mod has a main entrypoint, a client entrypoint and one Mixin, which logs a line each time the title screen opens.
+What the mod has:
+- **Entrypoints:** `ExampleMod` runs on the client and the server as the game starts, and `ExampleClient` on the client only.
+- **An event listener:** `ExampleListeners.onPlayerJoin` welcomes each player who joins. It's a static method marked `@Listen`, which Tongs finds as the mod builds, so nothing registers it.
+- **A block:** `examplemod:example_block`, from the content file `examplemod.content.json`. It's at the end of the creative menu's Building Blocks tab. Its blockstate, model, texture and name are in `assets/examplemod`, and its loot table, which drops the block, is in `data/examplemod`.
+- **A Mixin:** `TitleScreenMixin` logs a line each time the title screen opens.
+
+The listener and the block use Quench's API, `sh.pustka.quench.api`, which is meant to keep working across Minecraft releases. [Quench's README](https://github.com/pustka-sh/Quench#quenchs-api) documents it: events, blocks and items, HUD and world rendering hooks, worker threads, and messages between the server and its clients.
 
 ## Requirements
 
@@ -48,15 +54,24 @@ Each time you save, Gradle rebuilds the mod and swaps the change into the runnin
 1. Change what `ExampleMod.greeting()` returns while the client sits on the title screen.
 2. Resize the window: the title screen opens again, and the log shows the new line.
 
-Changed Mixins, assets and data reload too. Dev runs use a JetBrains Runtime when one is installed, such as IntelliJ's, so new fields, methods and lambdas swap in as well; otherwise Gradle downloads one once. Changes to `quench.mod.json` or the Mixin config need a restart.
+Changed listeners, Mixins, assets and data reload too, and so do listeners you add or remove. Dev runs use a JetBrains Runtime when one is installed, such as IntelliJ's, so new fields, methods and lambdas swap in as well; otherwise Gradle downloads one once. Changes to `quench.mod.json`, the content file or the Mixin config need a restart.
 
 ## Making it yours
 
-- **The mod's id:** it's `examplemod`, in `quench.mod.json`. Change it there and in the Mixin config's file name, which `quench.mod.json` lists, and in `rootProject.name` in `settings.gradle.kts`.
+- **The mod's id:** it's `examplemod`. Change it in `quench.mod.json`, and in these other places:
+  - the names of the Mixin config and the content file, which `quench.mod.json` lists;
+  - the folders under `assets` and `data`, and the ids in their files, such as `examplemod:block/example_block`;
+  - `rootProject.name` in `settings.gradle.kts`.
 - **The package:** move `com.example.examplemod` to your own, and update `entrypoints` in `quench.mod.json` and `package` in the Mixin config.
 - **The version:** `version` in `build.gradle.kts`, which the build writes into `quench.mod.json`.
 
-Entrypoints don't have to be listed: Tongs adds every class that implements `ModInitializer`, `ClientModInitializer` or `DedicatedServerModInitializer`, as it does for `ExampleClient` here. The build also checks `quench.mod.json` and the Mixin config, and fails with a list of every problem it finds, such as an `@Inject` aimed at a method the target doesn't have.
+Entrypoints and listeners don't have to be listed. Tongs adds every class that implements `ModInitializer`, `ClientModInitializer` or `DedicatedServerModInitializer`, as it does for `ExampleClient` here, and every method marked `@Listen`. The build also checks `quench.mod.json`, the content file and the Mixin config, and fails with a list of every problem it finds, such as an `@Inject` aimed at a method the target doesn't have.
+
+## Minecraft versions
+
+A mod that uses nothing but Quench's API and the JDK isn't tied to one Minecraft version. Mixins and Minecraft's own classes tie a mod to the version it's built against. This mod has a Mixin, so the build says `this mod is tied to Minecraft 26.3, since it has Mixins`, and marks the built `quench.mod.json` with `"versionLocked": "26.3"`.
+
+For a mod that isn't tied to 26.3, delete the Mixin class, its config and `mixins` in `quench.mod.json`. Then depend only on `"quench-api": "0.1.x"`, in place of `quench` and `minecraft`.
 
 ## Continuous integration
 

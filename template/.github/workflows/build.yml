@@ -18,7 +18,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       # Gets Quench and Tongs from maven.pustka.sh and Minecraft from Mojang, compiles the mod, and
-      # checks quench.mod.json and the Mixin config
+      # checks quench.mod.json, the content file and the Mixin config
       - name: Build the mod
         run: ./gradlew build
 

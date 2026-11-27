@@ -24,7 +24,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 | [`tongs/`](tongs) | Tongs (`sh.pustka.tongs`), the Gradle plugin for Quench mods: sets up Minecraft, checks and runs the mod, and hot-reloads it |
 | [`example-mod/`](example-mod) | A test project that uses Tongs and runs the game through Quench |
 | [`mods/`](mods) | Real mods on Quench's API alone: [Rubies](mods/rubies), written for it, and [AppleSkin](mods/appleskin) and [Light Overlay](mods/lightoverlay), ported from Fabric; see [Mods on Quench](#mods-on-quench) |
-| [`template/`](template) | A mod to start from, as its own Gradle build: one Mixin, a CI workflow and a README; see [Starting a new mod](#starting-a-new-mod) |
+| [`template/`](template) | A mod to start from, as its own Gradle build: an event listener, a block, one Mixin, a CI workflow and a README; see [Starting a new mod](#starting-a-new-mod) |
 | [`bench/`](bench) | The benchmark: a harness, a probe agent, one launch profile per configuration it compares, and a generator for test mods. Published results are in [quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) |
 | [`docs/`](docs) | Guides: [porting a Fabric mod](docs/porting-from-fabric.md) |
 
@@ -52,9 +52,12 @@ The server runs from `example-mod/run/server/`. On its first run it writes `eula
 
 ## Starting a new mod
 
-[`template/`](template) is a complete mod, built on its own rather than as part of this repo's build. Copy the folder to start one; its [README](template/README.md) covers building, running, IDEs, hot reload and renaming it.
+[`template/`](template) is a complete mod, built on its own rather than as part of this repo's build: an event listener and a block on [Quench's API](#quenchs-api), and a Mixin. Copy the folder to start one. Its [README](template/README.md) covers:
+- building and running it, IDEs, and hot reload;
+- renaming it;
+- what ties a mod to one Minecraft version.
 
-It gets Quench and Tongs from [maven.pustka.sh](https://maven.pustka.sh), Pustka's Maven repository: `sh.pustka.quench:quench` and the `sh.pustka.tongs` plugin, both pinned to the `0.1.0-alpha.1` release, from its `releases` repository. So does the template's CI workflow, so it needs no secrets. Builds of `main` between releases are published as `0.1.0-SNAPSHOT`, to `snapshots`. A copy of the template outside this repo built, ran its mod through Quench, and hot-reloaded a change to it into the running client.
+It gets Quench and Tongs from [maven.pustka.sh](https://maven.pustka.sh), Pustka's Maven repository: `sh.pustka.quench:quench` and the `sh.pustka.tongs` plugin, both pinned to the `0.1.0-alpha.2` release, from its `releases` repository. So does the template's CI workflow, so it needs no secrets. Builds of `main` between releases are published as `0.1.0-SNAPSHOT`, to `snapshots`. A copy of the template outside this repo built, ran its mod through Quench, and hot-reloaded a change to it into the running client. Built against 0.1.0-alpha.2 from Maven Local, its client welcomed the player who joined, and its block came last in the Building Blocks tab and drew with its texture in the player's hand.
 
 Publishing to maven.pustka.sh takes a Reposilite token with write access. Give it as the Gradle properties `pustkaUsername` and `pustkaPassword`, or as a `<server>` with the id `pustka` in Maven's `~/.m2/settings.xml`:
 

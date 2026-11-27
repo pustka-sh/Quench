@@ -1,0 +1,8 @@
+{
+  "blocks": {
+    "example_block": {
+      "strength": [1.5, 6.0],
+      "item": {"tab": "minecraft:building_blocks"}
+    }
+  }
+}
