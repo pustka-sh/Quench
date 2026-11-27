@@ -1,9 +1,10 @@
 package sh.pustka.quench.api.event.client;
 
+import sh.pustka.quench.api.client.TooltipImage;
 import sh.pustka.quench.api.event.Event;
 import sh.pustka.quench.api.item.QItemStack;
 
-/** An item's tooltip is being made, on the client: add lines to the end of it. */
+/** An item's tooltip is being made, on the client: add lines and images to the end of it, in the order they're added. */
 public interface ItemTooltipEvent extends Event {
     QItemStack stack();
 
@@ -15,4 +16,10 @@ public interface ItemTooltipEvent extends Event {
 
     /** Adds a line in an RGB color, such as {@code 0xFFAA00} for gold. */
     void add(String line, int color);
+
+    /**
+     * Adds an image the size given, in the GUI's pixels, which the tooltip makes room for: it draws
+     * each frame the tooltip shows.
+     */
+    void addImage(int width, int height, TooltipImage image);
 }

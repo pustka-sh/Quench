@@ -32,4 +32,16 @@ public final class ClientAdapter {
     public static QPlayer player(QClient client) {
         return (QPlayer) (Object) vanilla(client).player;
     }
+
+    public static boolean isShiftDown(QClient client) {
+        return vanilla(client).hasShiftDown();
+    }
+
+    public static boolean isControlDown(QClient client) {
+        return vanilla(client).hasControlDown();
+    }
+
+    public static int hudTicks(QClient client) {
+        return vanilla(client).gui.hud.getGuiTicks();
+    }
 }

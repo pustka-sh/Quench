@@ -3,7 +3,7 @@
   "minVersion": "0.8",
   "package": "com.example.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["TitleScreenMixin"],
+  "client": ["TitleScreenMixin", "HudTooltipDemoMixin"],
   "server": ["DedicatedServerMixin"],
   "injectors": {
     "defaultRequire": 1

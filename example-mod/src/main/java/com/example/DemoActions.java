@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -40,8 +41,15 @@ import sh.pustka.quench.api.world.QWorld;
  * right-click would, and reading the creative menu's tabs. These use Minecraft's own classes; Quench's
  * API objects are Minecraft's, so they cast straight to them.
  */
-final class DemoActions {
+public final class DemoActions {
+    /** The ruby block, while its tooltip shows over the HUD for the demo's screenshot; {@code HudTooltipDemoMixin} draws it. */
+    public static volatile ItemStack rubyTooltip;
+
     private DemoActions() {
+    }
+
+    static void showRubyTooltip(boolean show) {
+        rubyTooltip = show ? new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("examplemod:ruby_block"))) : null;
     }
 
     /** Runs {@code /quench profile 3} on the player's server, as an operator would; its report goes to the server's log. */
@@ -75,6 +83,13 @@ final class DemoActions {
             lines.add(line.getString());
         }
         ExampleMod.LOGGER.info("Demo: the ruby block's tooltip reads {}", lines);
+        // As Minecraft makes the components it draws: text lines, and Example Mod's image
+        List<String> components = new ArrayList<>();
+        for (Component line : ruby.getTooltipLines(Item.TooltipContext.of(minecraft.level), minecraft.player, TooltipFlag.NORMAL)) {
+            ClientTooltipComponent component = ClientTooltipComponent.create(line.getVisualOrderText());
+            components.add(component.getClass().getSimpleName() + " " + component.getWidth(minecraft.font) + "x" + component.getHeight(minecraft.font));
+        }
+        ExampleMod.LOGGER.info("Demo: Minecraft draws it as {}", components);
         boolean listed = Arrays.stream(minecraft.options.keyMappings).anyMatch(mapping -> mapping.getName().equals("key.examplemod.toggle_hud"));
         ExampleMod.LOGGER.info("Demo: the HUD key binding is {} Minecraft's key bindings", listed ? "among" : "missing from");
         Screenshot.grab(minecraft, false);

@@ -18,6 +18,24 @@ public interface QClient {
         return Optional.ofNullable(ClientAdapter.player(this));
     }
 
+    /** Whether a Shift key is held, such as for a tooltip's details. */
+    default boolean isShiftDown() {
+        return ClientAdapter.isShiftDown(this);
+    }
+
+    /** Whether a Control key is held, or Command on a Mac, as Minecraft's own shortcuts take it. */
+    default boolean isControlDown() {
+        return ClientAdapter.isControlDown(this);
+    }
+
+    /**
+     * The HUD's own tick count, which its animations go by, such as the hearts' shaking when health
+     * is low: for drawing in step with them.
+     */
+    default int hudTicks() {
+        return ClientAdapter.hudTicks(this);
+    }
+
     /**
      * The client.
      *

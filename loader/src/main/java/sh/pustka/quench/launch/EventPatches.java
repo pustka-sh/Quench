@@ -64,7 +64,9 @@ final class EventPatches {
                     applied.run();
                 }))));
         patches.add(hud());
+        patches.addAll(hudBars());
         patches.add(tooltips());
+        patches.add(tooltipImages());
         patches.add(keyBindings());
         return List.copyOf(patches);
     }
@@ -82,6 +84,80 @@ final class EventPatches {
                             code.aload(2);
                             code.invokestatic(CLIENT_HOOKS, "hud", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_boolean, graphics, delta));
                         }, applied)));
+    }
+
+    /**
+     * Around {@code Hud.extractHearts} and {@code Hud.extractFood}, with where each draws its bar.
+     * Each start hook can say a listener cancelled: the method then returns at once, without the
+     * end code, which the hook has run itself.
+     */
+    private static List<ClassPatch> hudBars() {
+        ClassDesc graphics = ClassDesc.of("net.minecraft.client.gui.GuiGraphicsExtractor");
+        // extractHearts(graphics, player, xLeft, yLineBase, healthRowHeight, ...): slots 1, 3, 4 and 5
+        ClassPatch hearts = startAndEnd("net.minecraft.client.gui.Hud", "extractHearts",
+                "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/world/entity/player/Player;IIIIFIIIZ)V", "fire the health bar events",
+                code -> {
+                    Label draw = code.newLabel();
+                    loadBar(code, 1, 3, 4, 5);
+                    code.invokestatic(CLIENT_HOOKS, "healthBarStart", MethodTypeDesc.of(ConstantDescs.CD_boolean, graphics, ConstantDescs.CD_int,
+                            ConstantDescs.CD_int, ConstantDescs.CD_int));
+                    code.ifeq(draw);
+                    code.return_();
+                    code.labelBinding(draw);
+                },
+                code -> {
+                    loadBar(code, 1, 3, 4, 5);
+                    code.invokestatic(CLIENT_HOOKS, "healthBarEnd", MethodTypeDesc.of(ConstantDescs.CD_void, graphics, ConstantDescs.CD_int,
+                            ConstantDescs.CD_int, ConstantDescs.CD_int));
+                });
+        // extractFood(graphics, player, yLineBase, xRight): the hooks take the right edge first, then the top
+        ClassPatch food = startAndEnd("net.minecraft.client.gui.Hud", "extractFood",
+                "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/world/entity/player/Player;II)V", "fire the food bar events",
+                code -> {
+                    Label draw = code.newLabel();
+                    loadBar(code, 1, 4, 3);
+                    code.invokestatic(CLIENT_HOOKS, "foodBarStart", MethodTypeDesc.of(ConstantDescs.CD_boolean, graphics, ConstantDescs.CD_int,
+                            ConstantDescs.CD_int));
+                    code.ifeq(draw);
+                    code.return_();
+                    code.labelBinding(draw);
+                },
+                code -> {
+                    loadBar(code, 1, 4, 3);
+                    code.invokestatic(CLIENT_HOOKS, "foodBarEnd", MethodTypeDesc.of(ConstantDescs.CD_void, graphics, ConstantDescs.CD_int,
+                            ConstantDescs.CD_int));
+                });
+        return List.of(hearts, food);
+    }
+
+    /** The graphics from its slot, then the ints from theirs. */
+    private static void loadBar(CodeBuilder code, int graphicsSlot, int... intSlots) {
+        code.aload(graphicsSlot);
+        for (int slot : intSlots) {
+            code.iload(slot);
+        }
+    }
+
+    /**
+     * At the start of {@code ClientTooltipComponent.create(FormattedCharSequence)}, which makes the
+     * component Minecraft draws for a tooltip line: an image line a mod added gives its own.
+     */
+    private static ClassPatch tooltipImages() {
+        ClassDesc component = ClassDesc.of("net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent");
+        ClassDesc sequence = ClassDesc.of("net.minecraft.util.FormattedCharSequence");
+        return new ClassPatch("net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent", "draw mods' tooltip images",
+                applied -> inMethod("create", "(Lnet/minecraft/util/FormattedCharSequence;)Lnet/minecraft/client/gui/screens/inventory/tooltip/ClientTooltipComponent;",
+                        atStart(code -> {
+                            Label text = code.newLabel();
+                            code.aload(0);
+                            code.invokestatic(ClassDesc.of("sh.pustka.quench.impl.client.TooltipImages"), "component", MethodTypeDesc.of(component, sequence));
+                            code.dup();
+                            code.ifnull(text);
+                            code.areturn();
+                            code.labelBinding(text);
+                            code.pop();
+                            applied.run();
+                        })));
     }
 
     /** Before {@code ItemStack.getTooltipLines} returns: the hook takes its lines and returns them with listeners' added. */

@@ -1,18 +1,21 @@
 package sh.pustka.quench.impl.client;
 
+import java.util.function.Consumer;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
+import org.joml.Matrix3x2fStack;
 
 import sh.pustka.quench.api.QId;
 import sh.pustka.quench.api.client.HudCanvas;
 import sh.pustka.quench.api.item.QItemStack;
 
 /**
- * The HUD canvas over Minecraft's {@code GuiGraphicsExtractor}, which 26.3 draws the GUI through.
- * One of these is reused, pointed at each frame's graphics while the HUD event fires.
+ * The canvas over Minecraft's {@code GuiGraphicsExtractor}, which 26.3 draws the GUI through. Each
+ * user keeps one, pointed at the frame's graphics while its event fires or its image draws.
  */
 public final class HudCanvasImpl implements HudCanvas {
     private GuiGraphicsExtractor graphics;
@@ -23,7 +26,7 @@ public final class HudCanvasImpl implements HudCanvas {
 
     private GuiGraphicsExtractor graphics() {
         if (graphics == null) {
-            throw new IllegalStateException("The HUD canvas is only for drawing while HudRenderEvent fires");
+            throw new IllegalStateException("A canvas is only for drawing while its event fires, or its tooltip image draws");
         }
         return graphics;
     }
@@ -71,5 +74,33 @@ public final class HudCanvasImpl implements HudCanvas {
     @Override
     public void sprite(QId sprite, int x, int y, int width, int height) {
         graphics().blitSprite(RenderPipelines.GUI_TEXTURED, (Identifier) (Object) sprite, x, y, width, height);
+    }
+
+    @Override
+    public void sprite(QId sprite, int x, int y, int width, int height, int color) {
+        graphics().blitSprite(RenderPipelines.GUI_TEXTURED, (Identifier) (Object) sprite, x, y, width, height, color);
+    }
+
+    @Override
+    public void spritePart(QId sprite, int spriteWidth, int spriteHeight, int u, int v, int x, int y, int width, int height, int color) {
+        graphics().blitSprite(RenderPipelines.GUI_TEXTURED, (Identifier) (Object) sprite, spriteWidth, spriteHeight, u, v, x, y, width, height, color);
+    }
+
+    @Override
+    public void texture(QId texture, int x, int y, int u, int v, int width, int height, int textureWidth, int textureHeight, int color) {
+        graphics().blit(RenderPipelines.GUI_TEXTURED, (Identifier) (Object) texture, x, y, u, v, width, height, textureWidth, textureHeight, color);
+    }
+
+    @Override
+    public void scaled(float scale, int x, int y, Consumer<HudCanvas> drawing) {
+        Matrix3x2fStack pose = graphics().pose();
+        pose.pushMatrix();
+        try {
+            pose.translate(x, y);
+            pose.scale(scale, scale);
+            drawing.accept(this);
+        } finally {
+            pose.popMatrix();
+        }
     }
 }

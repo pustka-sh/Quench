@@ -10,6 +10,7 @@ import sh.pustka.quench.api.event.Event;
 import sh.pustka.quench.api.event.client.ClientTickEvent;
 import sh.pustka.quench.api.event.client.ClientWorldJoinEvent;
 import sh.pustka.quench.api.event.client.ClientWorldLeaveEvent;
+import sh.pustka.quench.api.event.client.HudBarEvent;
 import sh.pustka.quench.api.event.client.HudRenderEvent;
 import sh.pustka.quench.api.event.client.ItemTooltipEvent;
 import sh.pustka.quench.api.event.client.WorldOverlayEvent;
@@ -67,6 +68,8 @@ public final class EventTypes {
         client(ClientWorldJoinEvent.class, ClientEvents.Join::new, d -> ClientHooks.join = d);
         client(ClientWorldLeaveEvent.class, ClientEvents.Leave::new, d -> ClientHooks.leave = d);
         client(HudRenderEvent.class, ClientEvents.Hud::new, d -> ClientHooks.hud = d);
+        client(HudBarEvent.Pre.class, ClientEvents.HudBar.Pre::new, d -> ClientHooks.hudBarPre = d);
+        client(HudBarEvent.Post.class, ClientEvents.HudBar.Post::new, d -> ClientHooks.hudBarPost = d);
         client(WorldOverlayEvent.class, ClientEvents.Overlay::new, d -> ClientHooks.overlay = d);
         client(ItemTooltipEvent.class, ClientEvents.Tooltip::new, d -> ClientHooks.tooltip = d);
     }

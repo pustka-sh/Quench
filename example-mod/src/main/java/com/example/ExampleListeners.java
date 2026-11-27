@@ -2,6 +2,7 @@ package com.example;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import sh.pustka.quench.api.Quench;
@@ -14,6 +15,7 @@ import sh.pustka.quench.api.event.Priority;
 import sh.pustka.quench.api.event.client.ClientTickEvent;
 import sh.pustka.quench.api.event.client.ClientWorldJoinEvent;
 import sh.pustka.quench.api.event.client.ClientWorldLeaveEvent;
+import sh.pustka.quench.api.event.client.HudBarEvent;
 import sh.pustka.quench.api.event.client.HudRenderEvent;
 import sh.pustka.quench.api.event.client.ItemTooltipEvent;
 import sh.pustka.quench.api.event.client.WorldOverlayEvent;
@@ -44,7 +46,13 @@ import sh.pustka.quench.api.world.WorldSnapshot;
 public final class ExampleListeners {
     private static final boolean DEMO = "events".equals(System.getProperty("examplemod.demo"));
     private static final Map<QId, Integer> WORLD_TICKS = new HashMap<>();
+    private static final QId XP_BACKGROUND = QId.of("minecraft", "hud/experience_bar_background");
+    private static final QId XP_PROGRESS = QId.of("minecraft", "hud/experience_bar_progress");
+    private static final QId HEART = QId.of("minecraft", "hud/heart/full");
+    private static final QId DIAMOND_TEXTURE = QId.of("minecraft", "textures/item/diamond.png");
     private static QBlock rubyBlock;
+    /** What the ruby block's tooltip image shows: a ruby lamp and the block itself, made once, in the game. */
+    private static QItemStack[] rubyTooltipItems;
     private static int serverTicks;
     private static int clientTicks;
     private static int demoTicks;
@@ -130,8 +138,15 @@ public final class ExampleListeners {
         if (ExampleClient.toggleHud != null && ExampleClient.toggleHud.wasPressed()) {
             showHud = !showHud;
         }
-        if (DEMO && event.client().world().isPresent() && ++demoTicks == 60) {
-            DemoActions.checkRendering(event.client());
+        if (DEMO && event.client().world().isPresent()) {
+            demoTicks++;
+            if (demoTicks == 50) {
+                DemoActions.showRubyTooltip(true);
+            } else if (demoTicks == 60) {
+                DemoActions.checkRendering(event.client());
+            } else if (demoTicks == 61) {
+                DemoActions.showRubyTooltip(false);
+            }
         }
     }
 
@@ -146,6 +161,27 @@ public final class ExampleListeners {
         canvas.fill(2, 2, 26 + canvas.textWidth(text), 22, 0x80000000);
         event.client().player().ifPresent(player -> canvas.item(player.mainHandItem(), 4, 4));
         canvas.text(text, 22, 8, 0xFFFFD700);
+        // Under it, a bar that fills every 5 seconds, from part of Minecraft's experience bar, and half-size text
+        canvas.sprite(XP_BACKGROUND, 2, 24, 91, 5);
+        canvas.spritePart(XP_PROGRESS, 91, 5, 0, 0, 2, 24, clientTicks % 100 * 91 / 100, 5, 0xFFFFFFFF);
+        canvas.scaled(0.5f, 2, 31, small -> small.text("Example Mod, at half size", 0, 0, 0xFFFFFFFF));
+    }
+
+    /**
+     * Lined up with the status bars: the player's saturation, which Minecraft doesn't show, beside
+     * the food bar, and a half see-through heart left of the hearts.
+     */
+    @Listen
+    static void onHudBar(HudBarEvent.Post event) {
+        if (!showHud) {
+            return;
+        }
+        if (event.bar() == HudBarEvent.Bar.FOOD) {
+            event.client().player().ifPresent(player -> event.canvas().text(String.format(Locale.ROOT, "%.1f", player.saturation()),
+                    event.right() + 3, event.top() + 1, 0xFFFFCC33));
+        } else {
+            event.canvas().sprite(HEART, event.left() - 11, event.top(), 9, 9, 0x80FFFFFF);
+        }
     }
 
     /** A box around each block two steps from the player, and a label above the player. */
@@ -170,6 +206,17 @@ public final class ExampleListeners {
         }
         if (event.stack().is(rubyBlock.item())) {
             event.add("Too hard to break by hand", 0xE04050);
+            if (rubyTooltipItems == null) {
+                rubyTooltipItems = new QItemStack[] {QItemStack.of(QItem.of("examplemod:ruby_lamp"), 1), QItemStack.of(rubyBlock.item(), 1)};
+            }
+            // The image draws each frame the tooltip shows, long after the event, so it keeps its own things, not the event
+            QItemStack[] items = rubyTooltipItems;
+            event.addImage(52, 18, (canvas, x, y) -> {
+                canvas.item(items[0], x, y);
+                canvas.item(items[1], x + 18, y);
+                canvas.texture(DIAMOND_TEXTURE, x + 36, y, 0, 0, 16, 16, 16, 16, 0xFFFFFFFF);
+            });
+            event.add(QClient.get().isShiftDown() ? "A ruby lamp lights up when used" : "Hold Shift for more");
         }
     }
 
