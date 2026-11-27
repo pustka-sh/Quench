@@ -147,7 +147,7 @@ That's 3,000 blocks and items, 3,000 textures, 9,000 classes and 600 Mixins, in 
 | `-Pbench.mods.items=N` | 5 | Items per mod |
 | `-Pbench.mods.classes=N` | 40 | Classes each mod loads as it starts |
 
-To measure another count, generate that many first, such as `./gradlew :bench:mods:generateMods :bench:mods:generateFabricMods :bench:mods:generateOptimizedFabricMods -Pbench.mods=50`. A smaller count writes the same first mods byte for byte, so counts compare directly. Generating 200 again restores the full set.
+To measure another count, pass it to the benchmark itself, such as `-Pbench.mods=50`. Each mods profile generates its mods as it's set up for a run, so generating them in a separate command first doesn't stick: the benchmark generates the default 200 again. A smaller count writes the same first mods byte for byte, so counts compare directly.
 
 Measured on the same machine as above, 2026-11-14, client to the title screen, medians, with all six taking turns. The 50 mods are the 200-mod set's first 50:
 
@@ -173,6 +173,20 @@ Measured on the same machine as above, 2026-11-14, client to the title screen, m
 - **Where mods cost Quench:** 50 mods add 0.18 s before Minecraft's `main` and 200 add 0.32 s. Part of that is paid once, such as starting Mixin, which Quench skips when no mod has Mixins. The rest comes before the resource reload, as mods' classes load, their Mixins apply and their blocks and items register. Each mod adds about a third of a megabyte to the live heap.
 
 On 2026-11-07, before the class cache, 200 mods took 10.82 s warm and 11.16 s cold. The very first launch then, with every cache empty and nothing in the OS's file cache, took 12.3 s. The [transform cache](#transform-cache), [unchecked signatures](#minecrafts-signed-jar), [fast startup](#fast-startup) and the [memory](#memory) work have since taken 4 s off the warm start with 200 mods.
+
+Measured again on 2026-11-27, after [Quench's API](#quenchs-api) went in. Each figure is the median of 5 warm runs, client to the title screen. There were two sessions, one with 50 mods and one with 200, each with Quench and Fabric taking turns; the no-mods figures are the 50-mod session's.
+
+| | No mods | 50 mods | 200 mods |
+| --- | --- | --- | --- |
+| Quench, warm start | 4.97 s | 5.59 s | 7.19 s |
+| Fabric 0.20.1, warm start | 8.37 s | 10.68 s | 13.06 s |
+| Quench, live heap at the title screen | 158 MB | 175 MB | 227 MB |
+| Fabric, live heap at the title screen | 232 MB | 277 MB | 331 MB |
+| Quench, CPU time | 22.6 s | 24.8 s | 29.4 s |
+| Fabric, CPU time | 30.3 s | 41.3 s | 46.0 s |
+
+- **The API's gate:** with 50 mods, Quench reaches the title screen in 5.59 s, well inside the 20-second budget. It holds 37% less heap than Fabric (175 MB against 277 MB) and uses 40% less CPU.
+- **Slower than on 2026-11-14:** Quench took 0.3–0.4 s longer at every count, while Fabric came out faster than then. Almost all of it is between Minecraft's `main` and the resource reload: 3.02 s with no mods, against 2.79 s then. The no-mods profile is slower too, and the generated mods don't use the API, so the cost is in Quench itself. Which change since then costs it isn't known yet.
 
 ### In-game benchmark
 
