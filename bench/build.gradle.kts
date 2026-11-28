@@ -13,6 +13,14 @@ repositories {
 
 dependencies {
     implementation("com.google.code.gson:gson:2.13.2")
+
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 // The Java agent every benchmarked game runs with; only the probe package goes in it

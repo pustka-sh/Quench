@@ -37,16 +37,16 @@ final class Report {
     }
 
     /** A stretch of startup that ends at the named phase; {@link #END} is the final marker. */
-    private record Phase(String endsAt, String label) {
+    record Phase(String endsAt, String label) {
     }
 
-    private static final String END = "end";
-    private static final List<Phase> CLIENT_PHASES = List.of(
+    static final String END = "end";
+    static final List<Phase> CLIENT_PHASES = List.of(
             new Phase("main", "Start → main"),
             new Phase("reloadStart", "main → reload start"),
             new Phase("reloadDone", "Resource reload"),
             new Phase(END, "Fade-out to title"));
-    private static final List<Phase> SERVER_PHASES = List.of(
+    static final List<Phase> SERVER_PHASES = List.of(
             new Phase("main", "Start → main"),
             new Phase("initServer", "main → initServer"),
             new Phase(END, "initServer → Done"));
@@ -187,7 +187,7 @@ final class Report {
         finish(out, minecraft, javaVersion, results, md, session);
     }
 
-    /** Lists the failed runs, then writes report.md and results.json and prints the report. */
+    /** Lists the failed runs, then writes results.json, draws the charts from it, and writes and prints report.md. */
     private static void finish(Path out, String minecraft, String javaVersion, List<Run> results, StringBuilder md, JsonObject session)
             throws IOException {
         List<Run> failures = results.stream().filter(r -> !r.succeeded()).toList();
@@ -196,8 +196,19 @@ final class Report {
             failures.forEach(r -> md.append("- ").append(r.profile()).append(" #").append(r.index()).append(": ").append(r.failure()).append('\n'));
         }
 
+        Path resultsFile = out.resolve("results.json");
+        Files.writeString(resultsFile, json(minecraft, javaVersion, results, session), StandardCharsets.UTF_8);
+        // A chart that can't be drawn mustn't cost the session its report
+        try {
+            List<Charts.Chart> charts = Charts.session(resultsFile, out.resolve("charts"));
+            if (!charts.isEmpty()) {
+                md.append("\n## Charts\n\n");
+                charts.forEach(chart -> md.append("![").append(chart.title()).append("](charts/").append(chart.file().getFileName()).append(")\n\n"));
+            }
+        } catch (IOException | RuntimeException e) {
+            md.append("\nThe charts couldn't be drawn: ").append(e).append('\n');
+        }
         Files.writeString(out.resolve("report.md"), md.toString(), StandardCharsets.UTF_8);
-        Files.writeString(out.resolve("results.json"), json(minecraft, javaVersion, results, session), StandardCharsets.UTF_8);
         System.out.println();
         System.out.print(md);
     }

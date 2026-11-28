@@ -94,14 +94,14 @@ Each profile gets one warm-up run, then 10 measured runs. The profiles take turn
 - classes loaded
 - timestamps for each startup phase: Minecraft's `main`, the resource reload, and, on the server, `initServer`
 
-Mojang's online services are made unreachable during runs. The dev account can't sign in, so its lookups only wait on the network, which used to add anywhere from nothing to over 3 seconds per client run. With the services cut off, they all fail at once. The report goes to `bench/build/reports/bench/report.md`, and every run's raw numbers to `results.json` next to it. `results.json` also records the session's conditions, so its numbers can be published as they are:
+Mojang's online services are made unreachable during runs. The dev account can't sign in, so its lookups only wait on the network, which used to add anywhere from nothing to over 3 seconds per client run. With the services cut off, they all fail at once. The report goes to `bench/build/reports/bench/report.md`, and every run's raw numbers to `results.json` next to it. The report links three charts in `charts/` beside it: every run of every profile, the startup phases, and the runs in the order they launched, which shows anything that drifted during the session. `results.json` also records the session's conditions, so its numbers can be published as they are:
 - the commit Quench was built from
 - the order seed
 - the machine: CPU, RAM, OS build, GPUs with driver versions, display mode and power plan
 - each profile's exact launch command
 - a SHA-256 of every jar on each profile's classpath and in its mods folder
 
-Published results, the methodology behind them and a script that runs the whole protocol are in [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks).
+Published results with their charts, the methodology behind them and a script that runs the whole protocol are in [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks).
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -210,7 +210,7 @@ Measured again on 2026-11-27, after [Quench's API](#quenchs-api) went in, with t
 ./gradlew :bench:benchmark -Pbench.world=30 -Pbench.runs=5
 ```
 
-With `-Pbench.world=<seconds>`, client runs don't stop at the title screen. Each one starts straight into a singleplayer world with quick play, and plays it for that many seconds from the moment the world loading screen closes. Meanwhile the camera turns one full circle along the horizon, so every run renders the same views. Then the game ends the way a player quitting does, which saves the world. The report goes to `bench/build/reports/bench-world/report.md`.
+With `-Pbench.world=<seconds>`, client runs don't stop at the title screen. Each one starts straight into a singleplayer world with quick play, and plays it for that many seconds from the moment the world loading screen closes. Meanwhile the camera turns one full circle along the horizon, so every run renders the same views. Then the game ends the way a player quitting does, which saves the world. The report goes to `bench/build/reports/bench-world/report.md`, with charts of every run's in-world numbers and of the milliseconds per tick in launch order.
 - **The same world for every profile:** the first time, the harness plays the vanilla server's world for 60 s. That world is only a level.dat with the benchmark seed, which the server benchmark creates, so those 60 s generate the terrain in view. They also fix the time at noon and the weather clear, and turn off random mob spawning, so every profile's world holds the same 127–130 entities from start to end. The result is kept in `bench/build/bench-world`, and every profile starts each benchmark from a copy of it, at the same spot.
 - **A game folder of its own:** each profile plays in `run-world` next to its usual game folder, with the same mods. The settings these runs need never touch startup runs: a 1280×720 window, no frame cap or VSync, no pausing or slowing down when the window loses focus, view and simulation distance 12, and music off.
 - **What it measures:** the time from process start to being in the world, the world load itself, average FPS and the FPS of the slowest 1% of frames, the 99th-percentile frame time, the integrated server's milliseconds per tick, CPU time while playing, and the live heap after playing.
