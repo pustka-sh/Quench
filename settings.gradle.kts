@@ -11,6 +11,8 @@ plugins {
 rootProject.name = "quench"
 
 include("loader")
+// Puts Quench into the official launcher, a dedicated server or a Prism Launcher instance
+include("installer")
 include("example-mod")
 // Real mods on Quench's API: one written for it, and two ported from Fabric
 include("mods:rubies", "mods:appleskin", "mods:lightoverlay")

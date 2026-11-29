@@ -12,7 +12,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 - **Minecraft versions:** 26.3, on Java 25. Older versions aren't planned.
 - **What it improves:** startup time and memory, measured against vanilla, Fabric, and Fabric with Sodium, Lithium and FerriteCore. The methodology, every run's raw data and the regressions are published in [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks). Quench has no rendering optimizations yet.
 - **Fabric mods:** Quench doesn't run them, and has no compatibility layer. Mods are built for Quench, with a `quench.mod.json`. Many Fabric mods for 26.x port quickly: [Porting a Fabric mod](docs/porting-from-fabric.md).
-- **Installing it as a player:** not possible yet. There's no installer or launcher support yet; both are planned. For now Quench runs through Tongs, from a mod project or the benchmarks.
+- **Installing it as a player:** with [the installer](#installing-quench), into the official Minecraft Launcher, a dedicated server or Prism Launcher. It isn't published yet, so for now you build it from this repo.
 - **Making a mod:** copy [`template/`](template), and see [Starting a new mod](#starting-a-new-mod).
 - **Problems and feedback:** [open an issue](https://github.com/pustka-sh/Quench/issues/new/choose). Problems getting started are fixed first.
 
@@ -21,6 +21,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 | Directory | What it is |
 | --- | --- |
 | [`loader/`](loader) | The Quench loader (`sh.pustka.quench`): launch entries, game class loader and class patching |
+| [`installer/`](installer) | The installer: puts Quench into the official launcher, a dedicated server's folder or a Prism Launcher instance; see [Installing Quench](#installing-quench) |
 | [`tongs/`](tongs) | Tongs (`sh.pustka.tongs`), the Gradle plugin for Quench mods: sets up Minecraft, checks and runs the mod, and hot-reloads it |
 | [`example-mod/`](example-mod) | A test project that uses Tongs and runs the game through Quench |
 | [`mods/`](mods) | Real mods on Quench's API alone: [Rubies](mods/rubies), written for it, and [AppleSkin](mods/appleskin) and [Light Overlay](mods/lightoverlay), ported from Fabric; see [Mods on Quench](#mods-on-quench) |
@@ -50,6 +51,30 @@ The client runs from `example-mod/run/` as an offline player named `Dev`. Single
 
 The server runs from `example-mod/run/server/`. On its first run it writes `eula.txt` and stops. Set `eula=true` in that file to accept the [Minecraft EULA](https://aka.ms/MinecraftEULA); Tongs never accepts it for you. Type `stop` in the console to shut the server down.
 
+## Installing Quench
+
+The installer puts Quench into the official Minecraft Launcher, a dedicated server's folder, or a Prism Launcher instance. It isn't published yet. Build it with:
+
+```bash
+./gradlew :installer:jar
+```
+
+That writes `installer/build/libs/quench-installer-<version>.jar`. It runs on Java 8 or newer, so any Java you already have will do; Minecraft itself still needs Java 25. Double-click it for a window with a tab for each, or run one of the commands below. Each Quench build is for one Minecraft version, 26.3 for now.
+
+- **The official launcher:** `java -jar quench-installer.jar client`.
+  - It writes the version `quench-<version>-26.3`, which inherits everything from vanilla 26.3 but starts Quench's main class.
+  - It copies Quench, Mixin and ASM into the launcher's `libraries/` folder. The version lists each with its SHA-1 and size, so the launcher checks them.
+  - It adds a "Quench 26.3" installation to `launcher_profiles.json`, after copying the file to a backup next to it. Installing again points that installation at the new version and keeps what you changed in it.
+  - `--dir` picks another launcher folder, and `--no-profile` leaves the installations alone. `client --uninstall` takes it all out again, but keeps any jar another version still uses.
+- **A dedicated server:** `java -jar quench-installer.jar server --dir <folder>`.
+  - It uses the folder's `server.jar`, or downloads the server from Mojang and checks it against Mojang's SHA-1.
+  - It unpacks the server and its libraries from Mojang's jar itself, checking each against the SHA-256 the jar lists, so the vanilla server never has to run first.
+  - It writes `quench-server.jar`, `run.bat`, `run.sh` and `user_jvm_args.txt`, for your own JVM options. Start the server with a run script, or with `java -jar quench-server.jar nogui` where a server host only takes a jar. On a Java older than 25, the launch jar says which Java it needs.
+  - The first start stops at the EULA, as vanilla's does. The installer never accepts it for you.
+- **Prism Launcher:** `java -jar quench-installer.jar prism` writes `Quench-26.3.zip`. In Prism, choose Add Instance, then Import, and pick it. The zip carries Quench's component and jars, so importing it needs nothing but Mojang's servers.
+
+The installer never carries any of Minecraft. The official launcher downloads the game itself, and the installer downloads the server from Mojang on the machine it sets up.
+
 ## Starting a new mod
 
 [`template/`](template) is a complete mod, built on its own rather than as part of this repo's build: an event listener and a block on [Quench's API](#quenchs-api), and a Mixin. Copy the folder to start one. Its [README](template/README.md) covers:
@@ -76,6 +101,12 @@ Publishing to maven.pustka.sh takes a Reposilite token with write access. Give i
 The loader's tests run against a small fake game jar built from [`loader/src/fakeGame`](loader/src/fakeGame), so they don't need Minecraft. Its classes have the same shape as the vanilla code Quench patches. They run with Quench's jar as a Java agent, as dev runs with hot reload do, so they can redefine classes.
 
 Tongs' tests run on Java 25. They compile small mods against stand-ins for Quench's API, Mixin and the game, and one decompiles a tiny jar with Vineflower.
+
+```bash
+./gradlew :installer:test
+```
+
+The installer's tests run the built jar on Java 8, the oldest Java it's built for. They install into scratch launcher and server folders, and check what a launcher reads: the version, the jars' hashes, the launcher's profiles, the launch jar's class path and the Prism zip. With the server Tongs has downloaded, the installer sets up a server folder, and the server starts through the launch jar on Java 25 up to the EULA, which nothing accepts. One more test starts the client from the installed version, resolved through vanilla's version the way the launcher does it, and waits for the title screen. It opens the game's window, so it runs only with `-Pinstaller.gameTests=true`.
 
 ## Benchmarks
 
@@ -1148,7 +1179,9 @@ Today Quench makes these changes:
 
 ## Legal
 
-Quench never redistributes Minecraft. Tongs downloads the game from Mojang on your machine. Quench is not affiliated with Mojang or Microsoft.
+Quench never redistributes Minecraft. Tongs downloads the game from Mojang on your machine, and so does the installer for a server. Quench is not affiliated with Mojang or Microsoft.
+
+The installer carries copies of Mixin (MIT, its license inside its jar) and ASM (3-clause BSD, in the installer's `META-INF/licenses`), which it copies into the folders it installs into.
 
 Quench, Tongs and the rest of this repository are under the [Apache License 2.0](LICENSE), except for the template and the two ports below. [`template/`](template) is under [CC0 1.0](template/LICENSE), so a mod made from it can take any license. [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) is under the MIT License.
 
