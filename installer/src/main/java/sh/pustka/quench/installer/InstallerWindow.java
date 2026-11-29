@@ -64,41 +64,45 @@ final class InstallerWindow {
     private void show() {
         final JTextField launcherDir = new JTextField(ClientInstall.defaultDirectory().toString());
         final JCheckBox addProfile = new JCheckBox("Add a \"Quench " + bundle.minecraft + "\" installation to the launcher", true);
+        final JCheckBox launcherCds = cdsBox();
         tabs.addTab("Minecraft Launcher", tab(
                 "Installs Quench " + bundle.quench + " for Minecraft " + bundle.minecraft + " into the official Minecraft Launcher.",
-                "Launcher folder", launcherDir, true, addProfile, "Install", new Action() {
+                "Launcher folder", launcherDir, true, "Install", new Action() {
                     @Override
                     public void run(Log log) throws Exception {
                         ClientInstall install = new ClientInstall(bundle, Paths.get(launcherDir.getText().trim()), log);
-                        install.install(addProfile.isSelected());
+                        install.install(addProfile.isSelected(), launcherCds.isSelected());
                         done("Quench is installed. Open the Minecraft Launcher and play the \"" + install.profileName()
                                 + "\" installation. If the launcher was open, restart it first.");
                     }
-                }));
+                }, addProfile, launcherCds));
 
         final JTextField serverDir = new JTextField(besideInstaller("server").toString());
+        final JCheckBox serverCds = cdsBox();
         tabs.addTab("Server", tab(
                 "Sets up a folder to run a Minecraft " + bundle.minecraft + " dedicated server through Quench. It downloads the server"
                         + " from Mojang if the folder has no server.jar.",
-                "Server folder", serverDir, true, null, "Set up", new Action() {
+                "Server folder", serverDir, true, "Set up", new Action() {
                     @Override
                     public void run(Log log) throws Exception {
-                        new ServerInstall(bundle, Paths.get(serverDir.getText().trim()), log, new Mojang(bundle.quench, log)).install(null);
+                        new ServerInstall(bundle, Paths.get(serverDir.getText().trim()), log, new Mojang(bundle.quench, log))
+                                .install(null, serverCds.isSelected());
                         done("The server folder is ready. Start it with run.bat on Windows or run.sh elsewhere.");
                     }
-                }));
+                }, serverCds));
 
         final PrismExport prism = new PrismExport(bundle, null);
         final JTextField prismZip = new JTextField(besideInstaller(prism.defaultFileName()).toString());
+        final JCheckBox prismCds = cdsBox();
         tabs.addTab("Prism Launcher", tab(
                 "Writes an instance zip for Prism Launcher. In Prism, choose Add Instance, then Import, and pick the file.",
-                "Instance zip", prismZip, false, null, "Write", new Action() {
+                "Instance zip", prismZip, false, "Write", new Action() {
                     @Override
                     public void run(Log log) throws Exception {
-                        new PrismExport(bundle, log).export(Paths.get(prismZip.getText().trim()));
+                        new PrismExport(bundle, log).export(Paths.get(prismZip.getText().trim()), prismCds.isSelected());
                         done("The instance zip is written. In Prism Launcher, choose Add Instance, then Import, and pick it.");
                     }
-                }));
+                }, prismCds));
 
         output.setEditable(false);
         output.setLineWrap(true);
@@ -125,8 +129,15 @@ final class InstallerWindow {
         void run(Log log) throws Exception;
     }
 
-    private JComponent tab(String about, String fieldLabel, final JTextField field, final boolean folder, JCheckBox option,
-                           String buttonText, final Action action) {
+    /** The class data archive's opt-in, the same on every tab; see {@link JvmFlags#cds}. */
+    private static JCheckBox cdsBox() {
+        JCheckBox box = new JCheckBox("Start faster with a class data archive (about 100 MB; Java won't start with a Java agent)", false);
+        box.setToolTipText("Java keeps an archive of the classes it loaded and maps it in on the next start");
+        return box;
+    }
+
+    private JComponent tab(String about, String fieldLabel, final JTextField field, final boolean folder, String buttonText,
+                           final Action action, JCheckBox... options) {
         JPanel panel = new JPanel(new GridBagLayout());
         panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
         GridBagConstraints c = new GridBagConstraints();
@@ -167,7 +178,7 @@ final class InstallerWindow {
         panel.add(browse, c);
 
         int row = 2;
-        if (option != null) {
+        for (JCheckBox option : options) {
             c.gridx = 1;
             c.gridy = row++;
             c.gridwidth = 2;

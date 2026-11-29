@@ -48,8 +48,11 @@ final class ServerInstall {
         this.mojang = mojang;
     }
 
-    /** @param serverJar Mojang's server jar to use, or null for {@code server.jar} in the folder, downloaded if it isn't there */
-    void install(Path serverJar) throws IOException {
+    /**
+     * @param serverJar Mojang's server jar to use, or null for {@code server.jar} in the folder, downloaded if it isn't there
+     * @param cds       whether the start scripts keep a class data archive; see {@link JvmFlags#cds}
+     */
+    void install(Path serverJar, boolean cds) throws IOException {
         Files.createDirectories(directory);
         Path bundler = serverJar != null ? serverJar : directory.resolve("server.jar");
         if (Files.isRegularFile(bundler)) {
@@ -73,7 +76,7 @@ final class ServerInstall {
                 + (copied < bundle.libraries.size() ? "; the others were already there" : ""));
 
         writeLaunchJar(classpath);
-        writeScripts();
+        writeScripts(cds);
         Files.createDirectories(directory.resolve("mods"));
         checkJava();
         log.info("Done. Start the server with run.bat on Windows or ./run.sh elsewhere, or with java -jar " + LAUNCH_JAR
@@ -236,8 +239,8 @@ final class ServerInstall {
         }
     }
 
-    private void writeScripts() throws IOException {
-        String flags = String.join(" ", JvmFlags.server());
+    private void writeScripts(boolean cds) throws IOException {
+        String flags = String.join(" ", JvmFlags.server(cds));
         String about = "Starts the Minecraft " + bundle.minecraft + " server through Quench " + bundle.quench + ".";
         String options = "Your own JVM options, such as -Xmx4G, go in user_jvm_args.txt. What you type after the script goes to the server.";
         String bat = "@echo off\r\n"

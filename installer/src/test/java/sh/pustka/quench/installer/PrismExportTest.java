@@ -28,14 +28,14 @@ class PrismExportTest {
         PrismExport export = new PrismExport(bundle, log::add);
         Path zipFile = temp.resolve(export.defaultFileName());
 
-        export.export(zipFile);
+        export.export(zipFile, false);
 
         try (ZipFile zip = new ZipFile(zipFile.toFile())) {
             String config = text(zip, "instance.cfg");
             assertTrue(config.startsWith("[General]\nConfigVersion=1.3\n"), config);
             assertTrue(config.contains("\nInstanceType=OneSix\n"), config);
             assertTrue(config.contains("\nname=Quench " + bundle.minecraft + "\n"), config);
-            assertTrue(config.contains("\nJvmArgs=" + String.join(" ", JvmFlags.prism()) + "\n"), config);
+            assertTrue(config.contains("\nJvmArgs=" + String.join(" ", JvmFlags.prism(null)) + "\n"), config);
             // Prism's INI reader takes a comma as a list separator
             assertTrue(!config.contains(","), config);
 
@@ -71,6 +71,20 @@ class PrismExportTest {
             assertNotNull(zip.getEntry("quench.png"), "Prism imports the icon named like the iconKey");
         }
         assertTrue(log.get(0).contains("Add Instance"), String.valueOf(log));
+    }
+
+    @Test
+    void theInstanceKeepsAClassDataArchiveWhenAsked() throws IOException {
+        Bundle bundle = Bundle.load();
+        Path zipFile = temp.resolve("cds.zip");
+
+        new PrismExport(bundle, line -> { }).export(zipFile, true);
+
+        try (ZipFile zip = new ZipFile(zipFile.toFile())) {
+            String config = text(zip, "instance.cfg");
+            assertTrue(config.contains(" -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=.quench/quench-" + bundle.minecraft + ".jsa\n"),
+                    config);
+        }
     }
 
     private static String text(ZipFile zip, String name) throws IOException {

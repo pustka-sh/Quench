@@ -39,13 +39,14 @@ final class PrismExport {
         return "Quench-" + bundle.minecraft + ".zip";
     }
 
-    void export(Path zip) throws IOException {
+    /** @param cds whether the instance's JVM arguments keep a class data archive; see {@link JvmFlags#cds} */
+    void export(Path zip, boolean cds) throws IOException {
         Path parent = zip.toAbsolutePath().getParent();
         Files.createDirectories(parent);
         Path temp = Files.createTempFile(parent, zip.getFileName().toString(), ".part");
         try {
             try (OutputStream file = Files.newOutputStream(temp); ZipOutputStream out = new ZipOutputStream(file)) {
-                put(out, "instance.cfg", instanceConfig().getBytes(StandardCharsets.UTF_8));
+                put(out, "instance.cfg", instanceConfig(cds).getBytes(StandardCharsets.UTF_8));
                 put(out, "mmc-pack.json", Json.write(pack()).getBytes(StandardCharsets.UTF_8));
                 put(out, "patches/" + UID + ".json", Json.write(component()).getBytes(StandardCharsets.UTF_8));
                 put(out, ICON_KEY + ".png", QuenchIcon.png());
@@ -67,19 +68,19 @@ final class PrismExport {
     }
 
     /** The instance's settings, in the Qt INI form Prism reads. The heap is Prism's own setting, not a JVM argument. */
-    private String instanceConfig() {
+    private String instanceConfig(boolean cds) {
         StringBuilder config = new StringBuilder();
         config.append("[General]\n");
         config.append("ConfigVersion=1.3\n");
         config.append("InstanceType=OneSix\n");
         config.append("name=Quench ").append(bundle.minecraft).append('\n');
         config.append("iconKey=").append(ICON_KEY).append('\n');
-        // Prism doesn't apply Mojang's default JVM arguments, so the instance carries them, as the official launcher would use them
+        // The same flags as the official launcher's Quench installation; Prism takes the heap as settings of its own
         config.append("OverrideJavaArgs=true\n");
-        config.append("JvmArgs=").append(String.join(" ", JvmFlags.prism())).append('\n');
+        config.append("JvmArgs=").append(String.join(" ", JvmFlags.prism(cds ? "quench-" + bundle.minecraft + ".jsa" : null))).append('\n');
         config.append("OverrideMemory=true\n");
-        config.append("MinMemAlloc=").append(JvmFlags.VANILLA_MIN_HEAP_MB).append('\n');
-        config.append("MaxMemAlloc=").append(JvmFlags.VANILLA_MAX_HEAP_MB).append('\n');
+        config.append("MinMemAlloc=").append(JvmFlags.CLIENT_MIN_HEAP_MB).append('\n');
+        config.append("MaxMemAlloc=").append(JvmFlags.CLIENT_MAX_HEAP_MB).append('\n');
         return config.toString();
     }
 

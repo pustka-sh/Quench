@@ -52,6 +52,7 @@ public final class Installer {
         Path serverJar = null;
         boolean profile = true;
         boolean uninstall = false;
+        boolean cds = false;
         for (int i = 1; i < args.length; i++) {
             String option = args[i];
             boolean hasValue = i + 1 < args.length;
@@ -72,6 +73,8 @@ public final class Installer {
                 profile = false;
             } else if (option.equals("--uninstall") && command.equals("client")) {
                 uninstall = true;
+            } else if (option.equals("--cds")) {
+                cds = true;
             } else {
                 log.info("Unknown option for " + command + ": " + option + "\n\n" + usage(bundle).trim());
                 return 2;
@@ -84,15 +87,15 @@ public final class Installer {
                 if (uninstall) {
                     install.uninstall();
                 } else {
-                    install.install(profile);
+                    install.install(profile, cds);
                     log.info("Done. Open the Minecraft Launcher and play the \"" + install.profileName() + "\" installation."
                             + " If the launcher was open, restart it first.");
                 }
             } else if (command.equals("server")) {
-                new ServerInstall(bundle, dir != null ? dir : Paths.get(""), log, new Mojang(bundle.quench, log)).install(serverJar);
+                new ServerInstall(bundle, dir != null ? dir : Paths.get(""), log, new Mojang(bundle.quench, log)).install(serverJar, cds);
             } else if (command.equals("prism")) {
                 PrismExport export = new PrismExport(bundle, log);
-                export.export(out != null ? out : Paths.get(export.defaultFileName()));
+                export.export(out != null ? out : Paths.get(export.defaultFileName()), cds);
             } else {
                 log.info("Unknown command " + command + "\n\n" + usage(bundle).trim());
                 return 2;
@@ -122,6 +125,8 @@ public final class Installer {
                 + "  prism         Write an instance zip for Prism Launcher to import\n"
                 + "    --out <file>        where to write it (default: Quench-" + bundle.minecraft + ".zip here)\n"
                 + "\n"
+                + "  --cds                 any command: keep a class data archive, about 100 MB, for a faster start (Java then won't\n"
+                + "                        start alongside a Java agent)\n"
                 + "  --mc <version>        accepted by every command; must be " + bundle.minecraft + ", the version this installer is for\n"
                 + "  --version, --help\n"
                 + "\n"

@@ -77,7 +77,7 @@ class ClientInstallTest {
         Path profilesFile = minecraft.resolve("launcher_profiles.json");
         Files.writeString(profilesFile, PROFILES);
 
-        installer().install(true);
+        installer().install(true, false);
 
         String id = bundle.versionId();
         Map<String, Object> version = read(minecraft.resolve("versions").resolve(id).resolve(id + ".json"));
@@ -120,7 +120,8 @@ class ClientInstallTest {
         assertEquals("custom", quench.get("type"));
         assertEquals("Quench " + bundle.minecraft, quench.get("name"));
         assertTrue(quench.get("icon").toString().startsWith("data:image/png;base64,"));
-        assertFalse(quench.containsKey("javaArgs"), "no flags yet, so the launcher applies Mojang's defaults");
+        assertEquals(JvmFlags.launcherJavaArgs(null), quench.get("javaArgs"));
+        assertTrue(quench.get("javaArgs").toString().startsWith("-Xms512M -Xmx4G "), quench.get("javaArgs").toString());
 
         try (Stream<Path> files = Files.list(minecraft)) {
             Path backup = files.filter(file -> file.getFileName().toString().matches("launcher_profiles\\.json\\.quench-\\d{8}-\\d{6}\\.bak"))
@@ -133,7 +134,7 @@ class ClientInstallTest {
     void installingAgainKeepsWhatThePlayerChanged() throws IOException {
         Path profilesFile = minecraft.resolve("launcher_profiles.json");
         Files.writeString(profilesFile, PROFILES);
-        installer().install(true);
+        installer().install(true, false);
 
         Map<String, Object> root = read(profilesFile);
         Map<String, Object> quench = Json.object(Json.object(root.get("profiles"), "profiles").get("quench-" + bundle.minecraft), "Quench");
@@ -142,7 +143,7 @@ class ClientInstallTest {
         quench.put("lastVersionId", "quench-0.0.1-" + bundle.minecraft);
         Files.writeString(profilesFile, Json.write(root));
 
-        installer().install(true);
+        installer().install(true, false);
 
         Map<String, Object> profiles = profiles(profilesFile);
         assertEquals(3, profiles.size());
@@ -154,11 +155,41 @@ class ClientInstallTest {
     }
 
     @Test
+    void anInstallationWithoutJvmArgumentsGetsQuenchsOnUpdate() throws IOException {
+        Path profilesFile = minecraft.resolve("launcher_profiles.json");
+        Files.writeString(profilesFile, PROFILES);
+        installer().install(true, false);
+        Map<String, Object> root = read(profilesFile);
+        Map<String, Object> quench = Json.object(Json.object(root.get("profiles"), "profiles").get("quench-" + bundle.minecraft), "Quench");
+        // As an installer from before the flags were measured left it
+        quench.remove("javaArgs");
+        Files.writeString(profilesFile, Json.write(root));
+
+        installer().install(true, false);
+
+        assertEquals(JvmFlags.launcherJavaArgs(null),
+                Json.object(profiles(profilesFile).get("quench-" + bundle.minecraft), "Quench").get("javaArgs"));
+    }
+
+    @Test
+    void keepsAClassDataArchiveWhenAsked() throws IOException {
+        Files.writeString(minecraft.resolve("launcher_profiles.json"), PROFILES);
+
+        installer().install(true, true);
+
+        String javaArgs = Json.object(profiles(minecraft.resolve("launcher_profiles.json")).get("quench-" + bundle.minecraft), "Quench")
+                .get("javaArgs").toString();
+        // Relative to the game's folder, where the launcher starts the game, so no path with spaces gets in
+        assertTrue(javaArgs.endsWith(" -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=.quench/" + bundle.versionId() + ".jsa"), javaArgs);
+        assertTrue(javaArgs.startsWith(JvmFlags.launcherJavaArgs(null)), javaArgs);
+    }
+
+    @Test
     void canLeaveTheProfilesAlone() throws IOException {
         Path profilesFile = minecraft.resolve("launcher_profiles.json");
         Files.writeString(profilesFile, PROFILES);
 
-        installer().install(false);
+        installer().install(false, false);
 
         assertEquals(PROFILES, Files.readString(profilesFile));
         assertTrue(Files.isDirectory(minecraft.resolve("versions").resolve(bundle.versionId())));
@@ -172,7 +203,7 @@ class ClientInstallTest {
         Files.writeString(minecraft.resolve("launcher_profiles.json"), PROFILES);
         Files.writeString(minecraft.resolve("launcher_profiles_microsoft_store.json"), PROFILES);
 
-        installer().install(true);
+        installer().install(true, false);
 
         assertNotNull(profiles(minecraft.resolve("launcher_profiles.json")).get("quench-" + bundle.minecraft));
         assertNotNull(profiles(minecraft.resolve("launcher_profiles_microsoft_store.json")).get("quench-" + bundle.minecraft));
@@ -180,7 +211,7 @@ class ClientInstallTest {
 
     @Test
     void installsTheVersionEvenWithoutALauncherProfilesFile() throws IOException {
-        installer().install(true);
+        installer().install(true, false);
 
         assertTrue(Files.isRegularFile(minecraft.resolve("versions").resolve(bundle.versionId()).resolve(bundle.versionId() + ".json")));
         assertTrue(log.stream().anyMatch(line -> line.contains("no launcher_profiles.json")), String.valueOf(log));
@@ -189,7 +220,7 @@ class ClientInstallTest {
     @Test
     void saysWhenThereIsNoMinecraftFolder() {
         InstallException e = assertThrows(InstallException.class,
-                () -> new ClientInstall(bundle, minecraft.resolve("missing"), log::add).install(true));
+                () -> new ClientInstall(bundle, minecraft.resolve("missing"), log::add).install(true, false));
         assertTrue(e.getMessage().contains("Start the Minecraft Launcher once"), e.getMessage());
     }
 
@@ -197,7 +228,7 @@ class ClientInstallTest {
     void uninstallTakesQuenchOutButKeepsJarsOtherVersionsUse() throws IOException {
         Path profilesFile = minecraft.resolve("launcher_profiles.json");
         Files.writeString(profilesFile, PROFILES);
-        installer().install(true);
+        installer().install(true, false);
 
         // An older Quench for the same Minecraft, with a loader jar of its own
         String oldId = "quench-0.0.9-" + bundle.minecraft;

@@ -111,7 +111,7 @@ class InstallerJarTest {
         Path server = temp.resolve("server");
         Path bundler = new ServerInstallTest.FakeBundler(MINECRAFT).write(temp.resolve("server.jar"));
         List<String> log = new ArrayList<>();
-        new ServerInstall(Bundle.load(), server, log::add, new Mojang("test", log::add)).install(bundler);
+        new ServerInstall(Bundle.load(), server, log::add, new Mojang("test", log::add)).install(bundler, false);
 
         Result start = run(server, 60, JAVA_8, "-jar", ServerInstall.LAUNCH_JAR, "nogui");
 

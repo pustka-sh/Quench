@@ -65,7 +65,8 @@ final class ClientInstall {
         return "Quench " + bundle.minecraft;
     }
 
-    void install(boolean addProfile) throws IOException {
+    /** @param cds whether the installation's JVM arguments keep a class data archive; see {@link JvmFlags#cds} */
+    void install(boolean addProfile, boolean cds) throws IOException {
         if (!Files.isDirectory(directory)) {
             throw new InstallException("There's no Minecraft folder at " + directory
                     + ". Start the Minecraft Launcher once first, or give the folder with --dir.");
@@ -93,7 +94,7 @@ final class ClientInstall {
         }
 
         if (addProfile) {
-            addProfile();
+            addProfile(JvmFlags.launcherJavaArgs(cds ? bundle.versionId() + ".jsa" : null));
         }
     }
 
@@ -127,7 +128,7 @@ final class ClientInstall {
         return json;
     }
 
-    private void addProfile() throws IOException {
+    private void addProfile(String javaArgs) throws IOException {
         boolean found = false;
         for (String name : PROFILE_FILES) {
             Path file = directory.resolve(name);
@@ -143,10 +144,8 @@ final class ClientInstall {
                 Map<String, Object> profile = new LinkedHashMap<String, Object>();
                 profile.put("created", now);
                 profile.put("icon", QuenchIcon.dataUri());
-                String javaArgs = JvmFlags.launcherJavaArgs();
-                if (javaArgs != null) {
-                    profile.put("javaArgs", javaArgs);
-                }
+                // In place of Mojang's defaults, which the launcher applies only to installations without JVM arguments
+                profile.put("javaArgs", javaArgs);
                 // The launcher lists installations by when they were last played, so this one comes first
                 profile.put("lastUsed", now);
                 profile.put("lastVersionId", bundle.versionId());
@@ -155,10 +154,16 @@ final class ClientInstall {
                 profiles.put(profileKey(), profile);
                 log.info("Added the installation \"" + profileName() + "\" to " + file);
             } else {
-                // Updating Quench keeps what the player changed: its name, icon, game folder and JVM arguments
+                // Updating Quench keeps what the player changed: its name, icon, game folder and JVM arguments.
+                // An installation without JVM arguments has none the player set, so it gets Quench's
                 Map<String, Object> profile = Json.object(existing, "The " + profileKey() + " profile");
                 profile.put("lastUsed", now);
                 profile.put("lastVersionId", bundle.versionId());
+                if (!(profile.get("javaArgs") instanceof String) || ((String) profile.get("javaArgs")).trim().isEmpty()) {
+                    profile.put("javaArgs", javaArgs);
+                } else if (!javaArgs.equals(profile.get("javaArgs"))) {
+                    log.info("Kept the installation's own JVM arguments. Quench's are: " + javaArgs);
+                }
                 log.info("Pointed the installation \"" + displayName(profile) + "\" in " + file + " at " + bundle.versionId());
             }
             backUp(file);

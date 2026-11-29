@@ -43,7 +43,8 @@ tasks.register<JavaExec>("benchmark") {
     group = "verification"
     description = "Times Minecraft starting up vanilla, through Quench and through Fabric. Options: -Pbench.runs=10, " +
             "-Pbench.profiles=vanilla,quench,fabric, -Pbench.sides=client,server, -Pbench.acceptEula=true (needed for the server), " +
-            "-Pbench.world=30 (play 30 s in a singleplayer world instead of stopping at the title screen)."
+            "-Pbench.world=30 (play 30 s in a singleplayer world instead of stopping at the title screen), " +
+            "-Pbench.variants=\"g1=-XX:-UseZGC -XX:+UseG1GC;...\" (run each profile again with these JVM flags)."
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "sh.pustka.quench.bench.Harness"
     dependsOn(probeJar)
@@ -67,6 +68,11 @@ tasks.register<JavaExec>("benchmark") {
     val histograms = providers.gradleProperty("bench.histograms").map { it.toBoolean() }.orElse(false)
     // Extra JVM flags for every run, separated by spaces, e.g. -Pbench.jvmArgs=-Dlog4j2.configurationFile=debug.xml
     val extraJvmArgs = providers.gradleProperty("bench.jvmArgs").map { it.trim().split(Regex("\\s+")).filter(String::isNotEmpty) }.orElse(emptyList())
+    // JVM flags to measure: each variant runs every profile again with its flags added, taking turns with it,
+    // e.g. -Pbench.variants="g1=-XX:-UseZGC -XX:+UseG1GC;nopretouch=-XX:-AlwaysPreTouch" adds quench+g1 and quench+nopretouch
+    val variants = providers.gradleProperty("bench.variants").map { value ->
+        value.split(";").map(String::trim).filter(String::isNotEmpty)
+    }.orElse(emptyList())
     val onlineServices = providers.gradleProperty("bench.onlineServices").map { it.toBoolean() }.orElse(false)
     val cold = providers.gradleProperty("bench.cold").map { it.toBoolean() }.orElse(false)
     // Profiles run in a new random order each round; -Pbench.seed=N repeats an order, -Pbench.order=fixed turns it off
@@ -87,6 +93,7 @@ tasks.register<JavaExec>("benchmark") {
             if (acceptEula.get()) add("--accept-eula")
             if (histograms.get()) add("--histograms")
             extraJvmArgs.get().forEach { add("--jvm-arg"); add(it) }
+            variants.get().forEach { add("--variant"); add(it) }
             if (onlineServices.get()) add("--online-services")
             if (cold.get()) add("--cold")
             add("--order"); add(order.get())

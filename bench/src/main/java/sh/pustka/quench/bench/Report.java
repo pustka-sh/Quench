@@ -9,9 +9,11 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.DoubleFunction;
 
 import com.google.gson.GsonBuilder;
@@ -115,7 +117,7 @@ final class Report {
         phases(md, profiles, results, "client", CLIENT_PHASES);
         phases(md, profiles, results, "server", SERVER_PHASES);
 
-        for (String[] comparison : COMPARISONS) {
+        for (String[] comparison : comparisons(profiles)) {
             compare(md, profiles, results, comparison[0], comparison[1]);
         }
 
@@ -167,7 +169,7 @@ final class Report {
         }
         md.append('\n');
 
-        for (String[] comparison : COMPARISONS) {
+        for (String[] comparison : comparisons(profiles)) {
             String profile = comparison[0] + "-client";
             String baseline = comparison[1] + "-client";
             if (!profiles.containsKey(profile) || !profiles.containsKey(baseline)) {
@@ -216,6 +218,20 @@ final class Report {
     private static String javaVersion(List<Run> results) {
         return results.stream().filter(Run::succeeded).findFirst()
                 .map(run -> run.values().get("javaVersion").getAsString()).orElse("unknown");
+    }
+
+    /** The fixed comparisons, then each JVM flag variant against the profile it varies, such as quench+g1 against quench. */
+    static List<String[]> comparisons(Map<String, LaunchSpec> profiles) {
+        List<String[]> all = new ArrayList<>(COMPARISONS);
+        Set<String> variants = new LinkedHashSet<>();
+        for (String name : profiles.keySet()) {
+            String profile = name.replaceFirst("-(client|server)$", "");
+            int plus = profile.indexOf('+');
+            if (plus > 0 && variants.add(profile)) {
+                all.add(new String[] {profile, profile.substring(0, plus)});
+            }
+        }
+        return all;
     }
 
     /**

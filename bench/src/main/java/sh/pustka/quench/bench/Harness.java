@@ -122,11 +122,19 @@ public final class Harness {
         boolean shuffled = true;
         long seed = new Random().nextLong();
         String revision = "unknown";
+        Map<String, List<String>> variants = new LinkedHashMap<>();
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--spec" -> {
                     String[] spec = args[++i].split("=", 2);
                     profiles.put(spec[0], LaunchSpec.read(Path.of(spec[1])));
+                }
+                case "--variant" -> {
+                    String[] variant = args[++i].split("=", 2);
+                    if (variant.length != 2 || variant[0].isBlank() || variant[1].isBlank()) {
+                        throw new IllegalArgumentException("--variant takes <name>=<JVM flags>, not " + args[i]);
+                    }
+                    variants.put(variant[0].strip(), List.of(variant[1].strip().split("\\s+")));
                 }
                 case "--probe" -> probe = Path.of(args[++i]);
                 case "--out" -> out = Path.of(args[++i]);
@@ -155,6 +163,7 @@ public final class Harness {
         if (profiles.isEmpty() || probe == null || out == null) {
             throw new IllegalArgumentException("Usage: Harness --spec <name>=<file> ... --probe <jar> --out <dir>");
         }
+        withVariants(profiles, variants);
         Map<String, LaunchSpec> usualSpecs = new LinkedHashMap<>(profiles);
         if (worldSeconds > 0) {
             if (worldTemplate == null || worldCache == null) {
@@ -215,6 +224,7 @@ public final class Harness {
         options.put("order", shuffled ? "shuffled" : "fixed");
         options.put("seed", seed);
         options.put("extraJvmArgs", extraJvmArgs);
+        options.put("variants", variants);
         session.add("options", Environment.options(options));
         session.add("machine", Environment.machine());
         JsonObject launchedProfiles = new JsonObject();
@@ -244,6 +254,36 @@ public final class Harness {
 
         Report.write(out, minecraft, warmup, runs, onlineServices, cold, worldSeconds, profiles, results, session);
         System.out.println("Report: " + out.resolve("report.md"));
+    }
+
+    /**
+     * Adds each profile again for each variant, with the variant's JVM flags after its own, so a
+     * later flag wins: "quench-client" with a variant "g1" adds "quench+g1-client". A variant runs
+     * from the same game directory as its profile, with the same caches, taking turns with it, so
+     * the report's difference between the two is the flags'. "{profile}" in a flag becomes the
+     * variant's name, for files that must be its own, such as a CDS archive.
+     */
+    static void withVariants(Map<String, LaunchSpec> profiles, Map<String, List<String>> variants) {
+        if (variants.isEmpty()) {
+            return;
+        }
+        Map<String, LaunchSpec> all = new LinkedHashMap<>();
+        for (Map.Entry<String, LaunchSpec> profile : profiles.entrySet()) {
+            LaunchSpec spec = profile.getValue();
+            all.put(profile.getKey(), spec);
+            String suffix = "-" + spec.side();
+            String name = profile.getKey();
+            String base = name.endsWith(suffix) ? name.substring(0, name.length() - suffix.length()) : name;
+            for (Map.Entry<String, List<String>> variant : variants.entrySet()) {
+                String variantName = base + "+" + variant.getKey() + (name.endsWith(suffix) ? suffix : "");
+                List<String> jvmArgs = new ArrayList<>(spec.jvmArgs());
+                variant.getValue().forEach(flag -> jvmArgs.add(flag.replace("{profile}", variantName)));
+                all.put(variantName, new LaunchSpec(spec.side(), spec.java(), jvmArgs, spec.classpath(), spec.mainClass(), spec.args(),
+                        spec.workingDir()));
+            }
+        }
+        profiles.clear();
+        profiles.putAll(all);
     }
 
     /**

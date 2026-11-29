@@ -97,7 +97,7 @@ class ServerInstallTest {
     }
 
     private void install(Path folder, Path serverJar) throws IOException {
-        new ServerInstall(bundle, folder, log::add, noDownloads).install(serverJar);
+        new ServerInstall(bundle, folder, log::add, noDownloads).install(serverJar, false);
     }
 
     @Test
@@ -138,7 +138,7 @@ class ServerInstallTest {
         }
 
         String bat = Files.readString(server.resolve("run.bat"));
-        assertTrue(bat.contains("\r\n") && bat.contains("java @user_jvm_args.txt " + String.join(" ", JvmFlags.server())
+        assertTrue(bat.contains("\r\n") && bat.contains("java @user_jvm_args.txt " + String.join(" ", JvmFlags.server(false))
                 + " -jar quench-server.jar nogui %*"), bat);
         String sh = Files.readString(server.resolve("run.sh"));
         assertTrue(sh.startsWith("#!/usr/bin/env sh\n") && !sh.contains("\r") && sh.contains("exec java @user_jvm_args.txt "), sh);
@@ -159,6 +159,18 @@ class ServerInstallTest {
 
         assertEquals("-Xmx9G\n", Files.readString(server.resolve("user_jvm_args.txt")));
         assertTrue(log.stream().anyMatch(line -> line.startsWith("Unpacked 0 of the server's 3 jars")), String.valueOf(log));
+    }
+
+    @Test
+    void theScriptsKeepAClassDataArchiveWhenAsked() throws IOException {
+        Path bundler = new FakeBundler(bundle.minecraft).write(temp.resolve("server.jar"));
+        Path server = temp.resolve("server");
+
+        new ServerInstall(bundle, server, log::add, noDownloads).install(bundler, true);
+
+        String archive = "-XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=.quench/quench-server.jsa";
+        assertTrue(Files.readString(server.resolve("run.bat")).contains(archive));
+        assertTrue(Files.readString(server.resolve("run.sh")).contains(archive));
     }
 
     @Test
@@ -184,7 +196,7 @@ class ServerInstallTest {
             }
         };
 
-        new ServerInstall(bundle, server, log::add, mojang).install(null);
+        new ServerInstall(bundle, server, log::add, mojang).install(null, false);
 
         assertEquals(List.of(bundle.minecraft), asked);
         assertTrue(Files.isRegularFile(server.resolve("server.jar")));

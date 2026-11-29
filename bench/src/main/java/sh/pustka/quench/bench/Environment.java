@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -166,6 +167,11 @@ final class Environment {
                     JsonArray array = new JsonArray();
                     list.forEach(item -> array.add(String.valueOf(item)));
                     json.add(key, array);
+                }
+                case Map<?, ?> map -> {
+                    Map<String, Object> nested = new LinkedHashMap<>();
+                    map.forEach((name, item) -> nested.put(String.valueOf(name), item));
+                    json.add(key, options(nested));
                 }
                 default -> json.addProperty(key, String.valueOf(value));
             }

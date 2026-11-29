@@ -42,7 +42,7 @@ class ClientLaunchTest {
         minecraft = temp.resolve(".minecraft");
         Files.createDirectories(minecraft.resolve("versions").resolve(MINECRAFT));
         Files.copy(vanilla, minecraft.resolve("versions").resolve(MINECRAFT).resolve(MINECRAFT + ".json"));
-        new ClientInstall(bundle, minecraft, line -> { }).install(false);
+        new ClientInstall(bundle, minecraft, line -> { }).install(false, false);
     }
 
     private LauncherModel.Launch resolve() throws IOException {
@@ -108,8 +108,8 @@ class ClientLaunchTest {
         values.put("version_type", "release");
 
         List<String> arguments = new ArrayList<>();
-        // The installation sets no JVM arguments of its own, so the launcher applies Mojang's defaults
-        arguments.addAll(LauncherModel.select(launch.defaultUserJvmArguments(), values));
+        // The installation's own JVM arguments, which the launcher uses in place of Mojang's defaults
+        arguments.addAll(List.of(JvmFlags.launcherJavaArgs(null).split(" ")));
         arguments.addAll(LauncherModel.select(launch.jvmArguments(), values));
         arguments.add("-javaagent:" + probe + "=" + result);
         // As the benchmark does: Mojang's services fail at once instead of making the game wait on them

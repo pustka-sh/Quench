@@ -64,7 +64,7 @@ That writes `installer/build/libs/quench-installer-<version>.jar`. It runs on Ja
 - **The official launcher:** `java -jar quench-installer.jar client`.
   - It writes the version `quench-<version>-26.3`, which inherits everything from vanilla 26.3 but starts Quench's main class.
   - It copies Quench, Mixin and ASM into the launcher's `libraries/` folder. The version lists each with its SHA-1 and size, so the launcher checks them.
-  - It adds a "Quench 26.3" installation to `launcher_profiles.json`, after copying the file to a backup next to it. Installing again points that installation at the new version and keeps what you changed in it.
+  - It adds a "Quench 26.3" installation with [Quench's JVM flags](#jvm-flags) to `launcher_profiles.json`, after copying the file to a backup next to it. Installing again points that installation at the new version and keeps what you changed in it, JVM arguments included.
   - `--dir` picks another launcher folder, and `--no-profile` leaves the installations alone. `client --uninstall` takes it all out again, but keeps any jar another version still uses.
 - **A dedicated server:** `java -jar quench-installer.jar server --dir <folder>`.
   - It uses the folder's `server.jar`, or downloads the server from Mojang and checks it against Mojang's SHA-1.
@@ -72,6 +72,45 @@ That writes `installer/build/libs/quench-installer-<version>.jar`. It runs on Ja
   - It writes `quench-server.jar`, `run.bat`, `run.sh` and `user_jvm_args.txt`, for your own JVM options. Start the server with a run script, or with `java -jar quench-server.jar nogui` where a server host only takes a jar. On a Java older than 25, the launch jar says which Java it needs.
   - The first start stops at the EULA, as vanilla's does. The installer never accepts it for you.
 - **Prism Launcher:** `java -jar quench-installer.jar prism` writes `Quench-26.3.zip`. In Prism, choose Add Instance, then Import, and pick it. The zip carries Quench's component and jars, so importing it needs nothing but Mojang's servers.
+
+### JVM flags
+
+The installer sets JVM flags of its own, each measured with `-Pbench.variants` against what the game gets anyway. Vanilla 26.3 already asks the official launcher for `-Xms2G -Xmx4G`, compact object headers, AlwaysPreTouch, string deduplication and ZGC. Quench's installation keeps all of those but two:
+
+- **G1 instead of ZGC**, with Mojang's own G1 settings, which the launcher uses on old Windows.
+- **A 512 MB starting heap** instead of 2 GB. The heap still grows to 4 GB as the game needs it.
+
+Measured on 2026-11-29, against Mojang's defaults on the same machine (Ryzen 7 7700, 32 GB, Java 25.0.1), with the two taking turns:
+
+| | Mojang's defaults | Quench's flags |
+| --- | --- | --- |
+| Title screen, no mods (7 runs) | 4.69 s | 4.54 s (−3.2%) |
+| Title screen, 50 mods (7 runs) | 5.38 s | 5.21 s (−3.2%) |
+| Live heap at the title screen, no mods / 50 mods | 153 / 171 MB | 121 / 134 MB (−21% / −22%) |
+| Committed heap at the title screen | 2,048 MB | 512 MB |
+| In the world, ms per tick (5 runs) | 2.66 ms | 2.39 ms (−10%) |
+| In the world, ms per tick, 95th percentile | 6.23 ms | 5.12 ms (−18%) |
+| In the world, average FPS | 836 | 860 (+2.8%) |
+| In the world, slowest 1% FPS | 174 | 159 (−8%) |
+| Live heap after playing | 369 MB | 310 MB (−16%) |
+
+G1 compresses pointers and ZGC doesn't, which is most of the heap difference. Its one cost is the slowest frames: in both in-game sessions, the slowest 1% came out 8–11% lower, about 6.3 ms a frame against 5.8 ms at these frame rates.
+
+- **Not changed:** a heap cap that follows the machine's memory. `-Xmx2G` made ticks 6% slower and world loading 7% slower on this machine, so it waits for measurements on a 4 GB one.
+- **Servers:** Mojang sets no flags for the server, so Java picks G1 and a heap of up to a quarter of the memory. The run scripts add compact object headers and string deduplication. Together they took the live heap at startup from 90 to 81 MB (−10%) at the same speed; the headers alone gave −9%. ZGC took 30% more heap and started 2% slower.
+- **Class data sharing, opt-in:** `--cds` on any command keeps an archive of the classes Java loads from the class path, about 80–130 MB, in the game folder's `.quench`. It's written as the game first exits, and it took the time to the title screen down 6.5% with no mods and 8.4% with 50, and a server's start down 13%. It isn't the default, because with it Java refuses to start at all alongside a Java agent, and some players use one.
+
+To measure them again, run Quench's flags as variants of the client and server profiles:
+
+```bash
+CLIENT="-Xms512M -XX:-UseZGC -XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M"
+./gradlew :bench:benchmark -Pbench.profiles=quench,quench-mods -Pbench.mods=50 -Pbench.sides=client -Pbench.runs=7 "-Pbench.variants=installer=$CLIENT"
+./gradlew :bench:benchmark -Pbench.profiles=quench -Pbench.world=30 -Pbench.runs=5 "-Pbench.variants=installer=$CLIENT"
+./gradlew :bench:benchmark -Pbench.profiles=quench -Pbench.sides=server -Pbench.runs=7 -Pbench.acceptEula=true \
+  "-Pbench.variants=installer=-XX:+UseCompactObjectHeaders -XX:+UseStringDeduplication"
+```
+
+For class data sharing, add `-XX:+UnlockDiagnosticVMOptions -XX:+AllowArchivingWithJavaAgent` to its variant: the benchmark's probe is a Java agent.
 
 The installer never carries any of Minecraft. The official launcher downloads the game itself, and the installer downloads the server from Mojang on the machine it sets up.
 
@@ -143,6 +182,7 @@ Published results with their charts, the methodology behind them and a script th
 | `-Pbench.cold=true` | off | Cold start: deletes every loader's caches in the game directories (`.quench`, `.fabric`) before each run. The OS file cache stays warm |
 | `-Pbench.onlineServices=true` | off | Lets the game reach Mojang's online services, so network latency is included |
 | `-Pbench.jvmArgs="-Dx=y ..."` | none | Extra JVM flags for every run, separated by spaces, for diagnostics |
+| `-Pbench.variants="g1=-XX:-UseZGC -XX:+UseG1GC;..."` | none | JVM flags to measure: each variant, `name=flags`, separated by `;`, runs every profile again with those flags added, as `<profile>+<name>`, taking turns with it. The report compares each variant with its profile. `{profile}` in a flag becomes the variant's name, for files of its own |
 | `-Pbench.world=30` | off | Client runs go on into a singleplayer world and play it for this many seconds; see [In-game benchmark](#in-game-benchmark) |
 | `-Pbench.seed=N` | random | Seeds the order profiles take within each round, to repeat a session's order. The seed used is printed and recorded |
 | `-Pbench.order=fixed` | shuffled | Runs the profiles in the order `bench.profiles` lists them, every round |
