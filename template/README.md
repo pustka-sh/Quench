@@ -64,6 +64,7 @@ Changed listeners, Mixins, assets and data reload too, and so do listeners you a
   - `rootProject.name` in `settings.gradle.kts`.
 - **The package:** move `com.example.examplemod` to your own, and update `entrypoints` in `quench.mod.json` and `package` in the Mixin config.
 - **The version:** `version` in `build.gradle.kts`, which the build writes into `quench.mod.json`.
+- **The license:** the template is under CC0 1.0, in `LICENSE`, so your mod can take any license. Replace `LICENSE` with your own.
 
 Entrypoints and listeners don't have to be listed. Tongs adds every class that implements `ModInitializer`, `ClientModInitializer` or `DedicatedServerModInitializer`, as it does for `ExampleClient` here, and every method marked `@Listen`. The build also checks `quench.mod.json`, the content file and the Mixin config, and fails with a list of every problem it finds, such as an `@Inject` aimed at a method the target doesn't have.
 

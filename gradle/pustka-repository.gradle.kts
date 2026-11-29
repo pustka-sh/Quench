@@ -35,6 +35,17 @@ fun mavenServer(id: String): Pair<String, String>? {
 }
 
 configure<PublishingExtension> {
+    // Quench and Tongs are under the Apache License 2.0, as LICENSE at the repository's root says
+    publications.withType<MavenPublication>().configureEach {
+        pom {
+            licenses {
+                license {
+                    name = "Apache-2.0"
+                    url = "https://www.apache.org/licenses/LICENSE-2.0"
+                }
+            }
+        }
+    }
     repositories {
         maven {
             name = "pustka"

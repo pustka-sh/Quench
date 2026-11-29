@@ -73,6 +73,13 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// Apache-2.0 asks every copy to carry the license, and the jars are the copies people get
+for (name in listOf("jar", "sourcesJar")) {
+    tasks.named<Jar>(name) {
+        from(rootDir.resolve("LICENSE")) { into("META-INF") }
+    }
+}
+
 tasks.jar {
     manifest.attributes(
         // Read at launch and shown in the window title and on the title screen

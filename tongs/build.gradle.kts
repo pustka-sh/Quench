@@ -68,6 +68,8 @@ tasks.test {
 
 tasks.jar {
     from(worker.output)
+    // Apache-2.0 asks every copy to carry the license; Tongs shares it with the loader, at the repository's root
+    from(rootDir.resolve("../LICENSE")) { into("META-INF") }
     // Passed to the game as the launcher version
     manifest.attributes("Implementation-Version" to project.version)
 }

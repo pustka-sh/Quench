@@ -1150,7 +1150,7 @@ Today Quench makes these changes:
 
 Quench never redistributes Minecraft. Tongs downloads the game from Mojang on your machine. Quench is not affiliated with Mojang or Microsoft.
 
-Quench doesn't have a license yet. Until it has one, its source is public to read, but no license is granted to copy, modify or redistribute it. [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) is under the MIT License.
+Quench, Tongs and the rest of this repository are under the [Apache License 2.0](LICENSE), except for the template and the two ports below. [`template/`](template) is under [CC0 1.0](template/LICENSE), so a mod made from it can take any license. [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks) is under the MIT License.
 
 [`mods/appleskin`](mods/appleskin) is ported from [AppleSkin](https://github.com/squeek502/AppleSkin) by squeek502, which is released into the public domain under the Unlicense. Its license is kept beside it, in [`mods/appleskin/LICENSE`](mods/appleskin/LICENSE).
 
