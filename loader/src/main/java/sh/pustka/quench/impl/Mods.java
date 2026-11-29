@@ -20,6 +20,7 @@ import sh.pustka.quench.api.event.Priority;
 import sh.pustka.quench.impl.event.Events;
 import sh.pustka.quench.impl.anneal.Anneal;
 import sh.pustka.quench.impl.content.Content;
+import sh.pustka.quench.impl.join.JoinServer;
 
 /**
  * The loaded mods, on the game side of the class loader split, where mod classes can be created.
@@ -37,11 +38,13 @@ public final class Mods {
     /**
      * One loaded mod, which the API shows as a {@link ModInfo}.
      *
-     * @param paths  the mod's jar, or in development its classes and resources folders
-     * @param mixins the mod's Mixin config files
+     * @param paths       the mod's jar, or in development its classes and resources folders
+     * @param mixins      the mod's Mixin config files
+     * @param environment {@code *}, {@code client} or {@code server}: where the mod runs, which
+     *                    decides whether a server's players need it
      */
     public record LoadedMod(String id, String name, String version, Map<String, List<String>> entrypoints, List<Path> paths,
-                            List<String> mixins, List<Events.Entry> listeners, List<String> content) implements ModInfo {
+                            List<String> mixins, List<Events.Entry> listeners, List<String> content, String environment) implements ModInfo {
     }
 
     private static List<LoadedMod> mods = List.of();
@@ -61,8 +64,8 @@ public final class Mods {
 
     /**
      * Called by the launch code, through reflection and with only JDK types, since it runs in the
-     * other class loader. Each map has "id", "name", "version", "entrypoints", "paths", as
-     * absolute path strings, and "mixins", the mod's Mixin config files.
+     * other class loader. Each map has "id", "name", "version", "environment", "entrypoints",
+     * "paths", as absolute path strings, and "mixins", the mod's Mixin config files.
      */
     @SuppressWarnings("unchecked")
     public static synchronized void init(String side, List<Map<String, Object>> loaded, String gameDirectory) {
@@ -77,7 +80,7 @@ public final class Mods {
             LoadedMod loadedMod = new LoadedMod(id, name, (String) mod.get("version"),
                     (Map<String, List<String>>) mod.get("entrypoints"), paths, List.copyOf((List<String>) mod.getOrDefault("mixins", List.of())),
                     listeners(id, name, (List<Map<String, Object>>) mod.getOrDefault("listeners", List.of())),
-                    List.copyOf((List<String>) mod.getOrDefault("content", List.of())));
+                    List.copyOf((List<String>) mod.getOrDefault("content", List.of())), (String) mod.getOrDefault("environment", "*"));
             list.add(loadedMod);
             ids.put(loadedMod.id(), loadedMod);
         }
@@ -102,7 +105,7 @@ public final class Mods {
             LoadedMod mod = list.get(i);
             if (mod.id().equals(id)) {
                 list.set(i, new LoadedMod(mod.id(), mod.name(), mod.version(), mod.entrypoints(), mod.paths(), mod.mixins(),
-                        listeners(mod.id(), mod.name(), maps), mod.content()));
+                        listeners(mod.id(), mod.name(), maps), mod.content(), mod.environment()));
             }
         }
         mods = List.copyOf(list);
@@ -175,6 +178,10 @@ public final class Mods {
             numberStates();
         }
         sideRan = true;
+        // Checked here, as Anneal is, so turning joining off never loads its classes
+        if (!"false".equalsIgnoreCase(System.getProperty("quench.join"))) {
+            JoinServer.onBootstrap(!side.equals("client"));
+        }
         if (side.equals("client")) {
             run("client", ClientModInitializer.class, ClientModInitializer::onInitializeClient);
         } else {

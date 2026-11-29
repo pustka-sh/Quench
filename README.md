@@ -13,6 +13,7 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 - **What it improves:** startup time and memory, measured against vanilla, Fabric, and Fabric with Sodium, Lithium and FerriteCore. The methodology, every run's raw data and the regressions are published in [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks). Quench has no rendering optimizations yet.
 - **Fabric mods:** Quench doesn't run them, and has no compatibility layer. Mods are built for Quench, with a `quench.mod.json`. Many Fabric mods for 26.x port quickly: [Porting a Fabric mod](docs/porting-from-fabric.md).
 - **Installing it as a player:** with [the installer](#installing-quench), into the official Minecraft Launcher, a dedicated server or Prism Launcher. It isn't published yet, so for now you build it from this repo.
+- **Modded servers:** a player joins a Quench server in one click. Quench downloads the server's mods into a folder for that server, checks each file twice, restarts with them and joins; see [Joining a modded server](#joining-a-modded-server).
 - **Making a mod:** copy [`template/`](template), and see [Starting a new mod](#starting-a-new-mod).
 - **Problems and feedback:** [open an issue](https://github.com/pustka-sh/Quench/issues/new/choose). Problems getting started are fixed first.
 
@@ -114,6 +115,57 @@ For class data sharing, add `-XX:+UnlockDiagnosticVMOptions -XX:+AllowArchivingW
 
 The installer never carries any of Minecraft. The official launcher downloads the game itself, and the installer downloads the server from Mojang on the machine it sets up.
 
+## Joining a modded server
+
+A player with Quench joins a Quench server with mods the way they join any server: they click Join. If their game doesn't have the server's mods, Quench shows what the server needs, downloads it into a folder for that server, checks each file twice, restarts the game with those mods, and joins.
+
+**What the player sees:**
+- **The server list:** hovering over a Quench server's player count shows its mods, such as "Quench: 3 mods, 2.1 MB to download", or "downloaded" once they're in its folder.
+- **After Join:** if the game's mods aren't the server's, it leaves at once and shows the server's mods: each with its version, size and source, then the total. **Download and join** starts it; Cancel goes back.
+- **Hosts besides Modrinth:** the player has to tick "Trust downloads from `<host>`" before Download works, once per host. Trusted hosts are kept in `quench/trusted-sources.json`, and taking one out of the file untrusts it.
+- **Later visits:** a game that already runs the server's mods joins as usual. Otherwise the screen offers a restart, and downloads only what changed.
+
+**For a server's owner:**
+- **Nothing to set up for Modrinth mods.** As the server starts, Quench asks Modrinth, in one request, which project and version each mod's SHA-512 belongs to, and keeps the answers in `.quench/cache/modrinth.json`. A hash Modrinth didn't know is asked about again after a day.
+- **Mods that aren't on Modrinth,** which is every Quench mod until Modrinth has a Quench loader tag, need a URL in `config/quench/sources.json`. Quench checks the `.sha512` file next to each URL against the jar as the server starts, and warns if it doesn't match:
+
+  ```json
+  {
+    "modrinth": true,
+    "urls": {
+      "rubies": "https://maven.pustka.sh/releases/sh/pustka/rubies/1.0.0/rubies-1.0.0.jar"
+    }
+  }
+  ```
+
+- **What players need:** every mod whose `environment` is `*`. Server-only mods never go to players, and client-only mods don't load on a server.
+- **The log** says what players get as the server starts, such as "Players who join need 3 mods from this server (2.1 MB): 2 from Modrinth, 1 from maven.pustka.sh", and warns about any mod they couldn't download.
+
+**What's checked:**
+- **Twice per file:** every file must match the SHA-512 the server gives and its source's. For Modrinth, that's the hash Modrinth publishes, and the file's URL comes from Modrinth's API, never from the server, so a server can't send arbitrary jars. For another host, it's the `.sha512` next to the jar, which Maven repositories publish. A mismatch stops the download and names the file.
+- **Hosts:** HTTPS only, apart from the player's own machine, which the tests use.
+- **What a server sends:** mod ids, file names, hashes and sizes are checked before anything is downloaded. A file name can't hold a folder, and a download can't run past the size the server gave.
+- **Before the restart:** Quench checks that the server's folder resolves as a launch would: dependencies, versions, and no mod for both sides the server doesn't have. A problem shows on the screen instead of stopping the next launch.
+
+**Where it all is:**
+- **A server's mods:** `quench/servers/<address>/mods`. Its `profile.json` records the files Quench put there, so files you add yourself, such as a client-only minimap, are kept. Worlds, options and resource packs stay shared.
+- **The restart:** the game starts itself again with the same Java, JVM flags, class path and arguments, plus `-Dquench.profile=<address>` and `--quickPlayMultiplayer <address>`, then exits. The new game waits for the old one to close before it loads. The arguments hold the player's session, so they're never logged.
+
+**Checked** by the installer's `JoinTest` (`-Pinstaller.gameTests=true`), the milestone's gate end to end:
+- **The setup:** the installer sets up a real 26.3 server with the example mod, which a loopback host serves, and a clean launcher folder.
+- **The run:** the client starts the way the official launcher would start it, and joins by quick play. A test agent ticks the trust box, which turns Download on, and presses it.
+- **The result:** the restarted game was in the world 12 s after the press, with the mod, and the server logged the join.
+- **A trap it found:** Minecraft's own launch arguments include `-XX:StackShadowPages=32`, which leaves the JDK's process reaper threads too little stack. `ProcessHandle.onExit()` then never completes, so the new game polls the old one instead of waiting on it.
+
+**Why the status response only has a summary:** it's capped at 32,767 characters, server icon included, and Forge hit that cap with big packs. So it carries a fingerprint of the server's mod list, and the full list comes at the start of the configuration phase, before registries sync.
+
+**Not yet:**
+- **Launchers:** the restarted game isn't the process the launcher started. The official launcher closes once the game starts, by default, so that doesn't matter there. Prism shows the instance as stopped, and its log window stops showing the game's output; the game still writes `logs/latest.log`.
+- **Vanilla clients** on a server with mods get no clear message yet.
+- **Proxies:** one manifest for a whole network, through Relay, comes next.
+
+`-Dquench.join=false` turns all of it off, on either side.
+
 ## Starting a new mod
 
 [`template/`](template) is a complete mod, built on its own rather than as part of this repo's build: an event listener and a block on [Quench's API](#quenchs-api), and a Mixin. Copy the folder to start one. Its [README](template/README.md) covers:
@@ -145,7 +197,13 @@ Tongs' tests run on Java 25. They compile small mods against stand-ins for Quenc
 ./gradlew :installer:test
 ```
 
-The installer's tests run the built jar on Java 8, the oldest Java it's built for. They install into scratch launcher and server folders, and check what a launcher reads: the version, the jars' hashes, the launcher's profiles, the launch jar's class path and the Prism zip. With the server Tongs has downloaded, the installer sets up a server folder, and the server starts through the launch jar on Java 25 up to the EULA, which nothing accepts. One more test starts the client from the installed version, resolved through vanilla's version the way the launcher does it, and waits for the title screen. It opens the game's window, so it runs only with `-Pinstaller.gameTests=true`.
+The installer's tests run the built jar on Java 8, the oldest Java it's built for. They install into scratch launcher and server folders, and check what a launcher reads: the version, the jars' hashes, the launcher's profiles, the launch jar's class path and the Prism zip. With the server Tongs has downloaded, the installer sets up a server folder, and the server starts through the launch jar on Java 25 up to the EULA, which nothing accepts.
+
+Two more tests open game windows, so they run only with `-Pinstaller.gameTests=true`:
+- **The title screen:** one starts the client from the installed version, resolved through vanilla's version the way the launcher does it, and waits for the title screen.
+- **Joining:** `JoinTest` joins a modded server from a clean install, as described in [Joining a modded server](#joining-a-modded-server). Its server runs in offline mode in `loader/build/join-test/server`, and that folder is the one place a test accepts Minecraft's EULA.
+
+Joining's own unit tests in the loader run against a stand-in on the loopback address, for Modrinth's API and a Maven host, so no test asks the real Modrinth.
 
 ## Benchmarks
 

@@ -47,11 +47,15 @@ public final class ModDiscovery {
     private ModDiscovery() {
     }
 
-    public static List<ModCandidate> discover(Path gameDirectory, String devMod) throws ModLoadingException {
+    /**
+     * @param root the game directory, or the folder of the server profile the game runs with:
+     *             its {@code mods} folder is read, and its {@code .quench/cache} keeps the index
+     */
+    public static List<ModCandidate> discover(Path root, String devMod) throws ModLoadingException {
         Path index = "false".equalsIgnoreCase(System.getProperty("quench.modIndex"))
                 ? null
-                : gameDirectory.resolve(".quench").resolve("cache").resolve("mod-index.json");
-        return discover(gameDirectory, devMod, index);
+                : root.resolve(".quench").resolve("cache").resolve("mod-index.json");
+        return discover(root, devMod, index);
     }
 
     /** @param indexFile where the mod index is kept, or null to read every jar */

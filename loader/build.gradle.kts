@@ -99,6 +99,8 @@ tasks.test {
     // The fake game has no real registries for Anneal's placeholder block; ChunkPlaceholdersTest
     // covers Anneal against Minecraft's real NBT classes instead
     systemProperty("quench.anneal", "false")
+    // No test asks the real Modrinth: joining's tests point this at a stand-in of their own
+    systemProperty("quench.modrinth.api", "http://127.0.0.1:9/v2")
     // Minecraft's log4j config, which tests pick up from the classpath, writes logs/ into the working directory
     val testRun = layout.buildDirectory.dir("test-run")
     workingDir(testRun)

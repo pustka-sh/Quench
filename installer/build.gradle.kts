@@ -120,6 +120,18 @@ tasks.jar {
 // Tests that start the game open its window, so they run only when asked: -Pinstaller.gameTests=true
 val gameTests = providers.gradleProperty("installer.gameTests").map { it.toBoolean() }.getOrElse(false)
 
+// The join test's stand-in for the player: a Java agent that presses Download on Quench's join screen
+val joinAgent: SourceSet = sourceSets.create("joinAgent")
+tasks.named<JavaCompile>("compileJoinAgentJava") {
+    options.release = 25
+}
+val joinAgentJar = tasks.register<Jar>("joinAgentJar") {
+    archiveFileName = "join-agent.jar"
+    destinationDirectory = layout.buildDirectory.dir("join-agent")
+    from(joinAgent.output)
+    manifest.attributes("Premain-Class" to "sh.pustka.quench.installer.agent.JoinAgent")
+}
+
 tasks.test {
     useJUnitPlatform {
         if (!gameTests) {
@@ -129,6 +141,10 @@ tasks.test {
     if (gameTests) {
         // The benchmark's probe tells when the game reaches its title screen, and ends it there
         dependsOn(":bench:probeJar")
+        // The join test puts the example mod on a server and joins it through the agent
+        dependsOn(":example-mod:jar", joinAgentJar)
+        // Asking for the game tests means running them, whatever ran before
+        outputs.upToDateWhen { false }
     }
     val testRun = layout.buildDirectory.dir("test-run")
     workingDir(testRun)
@@ -148,6 +164,10 @@ tasks.test {
             "-Dquench.installer.tongsCache=${tongsCache.absolutePath}",
             "-Dquench.installer.minecraft=$minecraftVersion",
             "-Dquench.installer.probe=${probe.absolutePath}",
+            "-Dquench.installer.exampleMod=${rootDir.resolve("example-mod/build/libs/example-mod.jar").absolutePath}",
+            "-Dquench.installer.joinAgent=${joinAgentJar.get().archiveFile.get().asFile.absolutePath}",
+            // The join test's server and client folders; the server's is the one place the test accepts the EULA
+            "-Dquench.installer.joinTest=${rootDir.resolve("loader/build/join-test").absolutePath}",
         )
     })
 }

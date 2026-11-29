@@ -18,8 +18,10 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -52,6 +54,40 @@ final class Launch {
     private Launch() {
     }
 
+    /**
+     * When one-click joining restarted the game for a server, the game that started this one is
+     * still closing: it's given up to half a minute to exit first, so the two games don't load at once.
+     *
+     * <p>It's polled rather than waited on with {@code onExit()}: Minecraft's launch arguments
+     * include {@code -XX:StackShadowPages=32}, which leaves the JDK's process reaper threads, the
+     * ones {@code onExit()} needs, too little stack to run, so {@code onExit()} never completes.
+     */
+    private static void waitForEarlierGame() {
+        String pid = System.getProperty("quench.restart.after");
+        if (pid == null) {
+            return;
+        }
+        Optional<ProcessHandle> earlier;
+        try {
+            earlier = ProcessHandle.of(Long.parseLong(pid));
+        } catch (NumberFormatException e) {
+            return;
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (earlier.isPresent() && earlier.get().isAlive()) {
+            if (System.nanoTime() > deadline) {
+                LOGGER.warn("The game that restarted this one hasn't exited after 30 seconds; starting anyway");
+                return;
+            }
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
     /** Runs the game, or logs what's wrong with the mods and exits without starting it. */
     static void main(String side, String minecraftMain, List<ClassPatch> patches, String[] args) throws Throwable {
         try {
@@ -64,6 +100,7 @@ final class Launch {
 
     /** @param classpath where to look for the game jar; tests pass one holding a fake game */
     static void run(String side, String minecraftMain, List<ClassPatch> patches, String[] args, ClassLoader classpath) throws Throwable {
+        waitForEarlierGame();
         String version = Launch.class.getPackage().getImplementationVersion();
         // Game-side code reads the version from here, since it lives in a different class loader
         System.setProperty("quench.version", version != null ? version : "dev");
@@ -72,7 +109,7 @@ final class Launch {
         URL game = locate(minecraftMain, classpath);
         URL loader = Launch.class.getProtectionDomain().getCodeSource().getLocation();
         Path gameDirectory = gameDirectory(args);
-        List<ModCandidate> mods = findMods(side, game, gameDirectory);
+        List<ModCandidate> mods = findMods(side, game, modsRoot(gameDirectory));
         if (mods.stream().anyMatch(mod -> !mod.metadata().mixins().isEmpty())) {
             // Mixin's processor takes a random UUID as it starts, and seeding SecureRandom for it
             // lists the network adapters, about 40 ms. Done here, it's ready by the time Mixin starts
@@ -94,6 +131,10 @@ final class Launch {
                 cache, Boolean.getBoolean("quench.transformCache.verify"), devFolders);
         Thread.currentThread().setContextClassLoader(classLoader);
         handOver(classLoader, side, mods, gameDirectory);
+        if (side.equals("client") && !"false".equalsIgnoreCase(System.getProperty("quench.join"))) {
+            // For restarting into a server's profile: the game's own arguments, as this launch got them
+            classLoader.loadClass("sh.pustka.quench.impl.join.Restart").getMethod("init", List.class).invoke(null, List.of(args));
+        }
         startMixin(classLoader, side, mods);
         if (Boolean.getBoolean("quench.hotReload")) {
             HotReload.start(classLoader, gameDirectory, side, devFolders, metadataFiles(mods, devFolders));
@@ -104,8 +145,26 @@ final class Launch {
         main.invokeExact(args);
     }
 
-    private static List<ModCandidate> findMods(String side, URL game, Path gameDirectory) throws ModLoadingException {
-        List<ModCandidate> found = ModDiscovery.discover(gameDirectory, System.getProperty(ModDiscovery.DEV_MOD_PROPERTY));
+    /**
+     * Where the mods are: the game directory's {@code mods} folder, or with {@code -Dquench.profile},
+     * which one-click joining sets as it restarts the game for a server, that server's folder in
+     * {@code quench/servers}. Its mod index is kept there too.
+     */
+    static Path modsRoot(Path gameDirectory) throws ModLoadingException {
+        String profile = System.getProperty("quench.profile");
+        if (profile == null || profile.isBlank()) {
+            return gameDirectory;
+        }
+        if (!profile.matches("[a-z0-9][a-z0-9._-]{0,63}") || profile.contains("..")) {
+            throw new ModLoadingException(List.of("quench.profile must name a folder in quench/servers, such as play.example.com; got \"" + profile + "\""));
+        }
+        Path root = gameDirectory.resolve("quench").resolve("servers").resolve(profile);
+        LOGGER.info("Loading the mods for server profile {}, from {}", profile, root.resolve("mods"));
+        return root;
+    }
+
+    private static List<ModCandidate> findMods(String side, URL game, Path modsRoot) throws ModLoadingException {
+        List<ModCandidate> found = ModDiscovery.discover(modsRoot, System.getProperty(ModDiscovery.DEV_MOD_PROPERTY));
         Version minecraft = minecraftVersion(game);
         if (minecraft != null) {
             // Game-side code reads it from here: Quench.minecraftVersion()
@@ -205,6 +264,7 @@ final class Launch {
             entry.put("id", mod.metadata().id());
             entry.put("name", mod.metadata().name());
             entry.put("version", mod.metadata().version().toString());
+            entry.put("environment", mod.metadata().environment());
             entry.put("entrypoints", mod.metadata().entrypoints());
             entry.put("paths", mod.paths().stream().map(path -> path.toAbsolutePath().toString()).toList());
             entry.put("mixins", mod.metadata().mixins());

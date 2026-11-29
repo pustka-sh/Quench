@@ -26,8 +26,15 @@ public final class Messages {
     static final int MAX_FROM_SERVER = 1_048_576;
     static final int MAX_FROM_CLIENT = 32_767;
     private static final Map<Identifier, MessageTypeImpl<?>> TYPES = new ConcurrentHashMap<>();
+    /** Quench's own payloads, which aren't mods' messages: the server's manifest, for one. */
+    private static final Map<Identifier, StreamCodec<FriendlyByteBuf, ? extends CustomPacketPayload>> OWN = new ConcurrentHashMap<>();
 
     private Messages() {
+    }
+
+    /** Lets Minecraft's payload codec find one of Quench's own payloads by its id, in every phase and direction. */
+    public static void declareOwn(Identifier id, StreamCodec<FriendlyByteBuf, ? extends CustomPacketPayload> codec) {
+        OWN.put(id, codec);
     }
 
     public static <M> MessageType<M> declare(QId id, MessageType.Writer<M> writer, MessageType.Reader<M> reader) {
@@ -57,6 +64,10 @@ public final class Messages {
     @SuppressWarnings("unchecked")
     public static <B extends FriendlyByteBuf> CustomPacketPayload.FallbackProvider<B> withModMessages(CustomPacketPayload.FallbackProvider<B> fallback) {
         return id -> {
+            StreamCodec<FriendlyByteBuf, ? extends CustomPacketPayload> own = OWN.get(id);
+            if (own != null) {
+                return (StreamCodec<B, CustomPacketPayload>) (StreamCodec<?, ?>) own;
+            }
             MessageTypeImpl<?> type = TYPES.get(id);
             // A message's codec only uses what every FriendlyByteBuf has, so it suits each direction's
             return type != null ? (StreamCodec<B, MessagePayload>) (StreamCodec<?, ?>) type.codec() : fallback.create(id);
