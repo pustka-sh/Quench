@@ -133,11 +133,12 @@ A player with Quench joins a Quench server with mods the way they join any serve
   {
     "modrinth": true,
     "urls": {
-      "rubies": "https://maven.pustka.sh/releases/sh/pustka/rubies/1.0.0/rubies-1.0.0.jar"
+      "examplemod": "https://maven.pustka.sh/releases/sh/pustka/quench/example-mod/1.0.0/example-mod-1.0.0.jar"
     }
   }
   ```
 
+  That URL is real. The example mod is published there as `sh.pustka.quench:example-mod:1.0.0`, built from 1f4614b, so a server can try joining with it. Its `mods/` folder needs that exact jar, whose SHA-512 starts `90e67325`; a jar built from a changed checkout won't match.
 - **What players need:** every mod whose `environment` is `*`. Server-only mods never go to players, and client-only mods don't load on a server.
 - **The log** says what players get as the server starts, such as "Players who join need 3 mods from this server (2.1 MB): 2 from Modrinth, 1 from maven.pustka.sh", and warns about any mod they couldn't download.
 

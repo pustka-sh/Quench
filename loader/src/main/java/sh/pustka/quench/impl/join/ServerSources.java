@@ -22,7 +22,7 @@ import com.google.gson.JsonParser;
  * {
  *   "modrinth": true,
  *   "urls": {
- *     "rubies": "https://maven.pustka.sh/releases/sh/pustka/rubies/1.0.0/rubies-1.0.0.jar"
+ *     "examplemod": "https://maven.pustka.sh/releases/sh/pustka/quench/example-mod/1.0.0/example-mod-1.0.0.jar"
  *   }
  * }
  * }</pre>
