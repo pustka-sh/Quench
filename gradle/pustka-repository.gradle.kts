@@ -1,10 +1,10 @@
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 
-// maven.pustka.sh, where the loader and Tongs are published: -SNAPSHOT versions go to snapshots, others to
-// releases. Publishing takes a Reposilite token with write access, as the Gradle properties pustkaUsername
-// and pustkaPassword, or else as the server with id "pustka" in Maven's ~/.m2/settings.xml. Applied by
-// loader and tongs after maven-publish.
+// maven.pustka.sh, where the loader, Tongs and the example mod are published: -SNAPSHOT versions go to
+// snapshots, others to releases. Publishing takes a Reposilite token with write access, as the Gradle
+// properties pustkaUsername and pustkaPassword, or else as the server with id "pustka" in Maven's
+// ~/.m2/settings.xml. Applied by loader, tongs and example-mod after maven-publish.
 
 /** A server's username and password from Maven's settings, if it lists one with this id in plain text. */
 fun mavenServer(id: String): Pair<String, String>? {

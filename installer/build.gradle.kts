@@ -5,6 +5,9 @@ plugins {
 // The installer puts this exact loader build into place, so it takes the loader's version
 evaluationDependsOn(":loader")
 val loader = project(":loader")
+// The join test puts the example mod's jar on a server
+evaluationDependsOn(":example-mod")
+val exampleModJar = project(":example-mod").tasks.named<Jar>("jar").flatMap { it.archiveFile }
 group = "sh.pustka.quench"
 version = loader.version
 base.archivesName = "quench-installer"
@@ -164,7 +167,7 @@ tasks.test {
             "-Dquench.installer.tongsCache=${tongsCache.absolutePath}",
             "-Dquench.installer.minecraft=$minecraftVersion",
             "-Dquench.installer.probe=${probe.absolutePath}",
-            "-Dquench.installer.exampleMod=${rootDir.resolve("example-mod/build/libs/example-mod.jar").absolutePath}",
+            "-Dquench.installer.exampleMod=${exampleModJar.get().asFile.absolutePath}",
             "-Dquench.installer.joinAgent=${joinAgentJar.get().archiveFile.get().asFile.absolutePath}",
             // The join test's server and client folders; the server's is the one place the test accepts the EULA
             "-Dquench.installer.joinTest=${rootDir.resolve("loader/build/join-test").absolutePath}",

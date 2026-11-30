@@ -44,7 +44,7 @@ class JoinTest {
     private static final String MINECRAFT = System.getProperty("quench.installer.minecraft");
     private static final String JAVA_25 = System.getProperty("quench.installer.java25");
     private static final Path ROOT = Path.of(System.getProperty("quench.installer.joinTest", "join-test"));
-    private static final Path EXAMPLE_MOD = Path.of(System.getProperty("quench.installer.exampleMod", "example-mod.jar"));
+    private static final Path EXAMPLE_MOD = Path.of(System.getProperty("quench.installer.exampleMod", "example-mod-1.0.0.jar"));
     private static final Path AGENT = Path.of(System.getProperty("quench.installer.joinAgent", "join-agent.jar"));
     private static final String MOD_FILE = "example-mod-1.0.0.jar";
 
