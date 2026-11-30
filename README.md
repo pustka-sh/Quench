@@ -8,11 +8,11 @@ Starting with 26.x, Mojang ships Java Edition unobfuscated, so Quench and its to
 
 ## At a glance
 
-- **Release:** `0.1.0-alpha.2`, an early alpha for mod developers and people who like measuring things, and the first with [Quench's API](#quenchs-api). It's not ready for players yet.
+- **Release:** `0.1.0-alpha.3`, an early alpha, and the first players can install: it brings [the installer](#installing-quench) and [one-click server joining](#joining-a-modded-server). Few mods run on Quench yet.
 - **Minecraft versions:** 26.3, on Java 25. Older versions aren't planned.
 - **What it improves:** startup time and memory, measured against vanilla, Fabric, and Fabric with Sodium, Lithium and FerriteCore. The methodology, every run's raw data and the regressions are published in [pustka-sh/quench-benchmarks](https://github.com/pustka-sh/quench-benchmarks). Quench has no rendering optimizations yet.
 - **Fabric mods:** Quench doesn't run them, and has no compatibility layer. Mods are built for Quench, with a `quench.mod.json`. Many Fabric mods for 26.x port quickly: [Porting a Fabric mod](docs/porting-from-fabric.md).
-- **Installing it as a player:** with [the installer](#installing-quench), into the official Minecraft Launcher, a dedicated server or Prism Launcher. It isn't published yet, so for now you build it from this repo.
+- **Installing it as a player:** with [the installer](#installing-quench), into the official Minecraft Launcher, a dedicated server or Prism Launcher. Download `quench-installer-0.1.0-alpha.3.jar` from [the release](https://github.com/pustka-sh/Quench/releases/tag/v0.1.0-alpha.3).
 - **Modded servers:** a player joins a Quench server in one click. Quench downloads the server's mods into a folder for that server, checks each file twice, restarts with them and joins; see [Joining a modded server](#joining-a-modded-server).
 - **Making a mod:** copy [`template/`](template), and see [Starting a new mod](#starting-a-new-mod).
 - **Problems and feedback:** [open an issue](https://github.com/pustka-sh/Quench/issues/new/choose). Problems getting started are fixed first.
@@ -54,7 +54,7 @@ The server runs from `example-mod/run/server/`. On its first run it writes `eula
 
 ## Installing Quench
 
-The installer puts Quench into the official Minecraft Launcher, a dedicated server's folder, or a Prism Launcher instance. It isn't published yet. Build it with:
+The installer puts Quench into the official Minecraft Launcher, a dedicated server's folder, or a Prism Launcher instance. Download `quench-installer-0.1.0-alpha.3.jar` from [the release](https://github.com/pustka-sh/Quench/releases/tag/v0.1.0-alpha.3), or from [maven.pustka.sh](https://maven.pustka.sh/releases/sh/pustka/quench/quench-installer/0.1.0-alpha.3/quench-installer-0.1.0-alpha.3.jar). To build it from this repo instead:
 
 ```bash
 ./gradlew :installer:jar
@@ -174,7 +174,7 @@ A player with Quench joins a Quench server with mods the way they join any serve
 - renaming it;
 - what ties a mod to one Minecraft version.
 
-It gets Quench and Tongs from [maven.pustka.sh](https://maven.pustka.sh), Pustka's Maven repository: `sh.pustka.quench:quench` and the `sh.pustka.tongs` plugin, both pinned to the `0.1.0-alpha.2` release, from its `releases` repository. So does the template's CI workflow, so it needs no secrets. Builds of `main` between releases are published as `0.1.0-SNAPSHOT`, to `snapshots`. A copy of the template outside this repo built, ran its mod through Quench, and hot-reloaded a change to it into the running client. Built against 0.1.0-alpha.2 from maven.pustka.sh alone, its Mixin logged its line at the title screen, its client welcomed the player who joined, and its block came last in the Building Blocks tab and drew with its texture, placed in the world and in the player's hand.
+It gets Quench and Tongs from [maven.pustka.sh](https://maven.pustka.sh), Pustka's Maven repository: `sh.pustka.quench:quench` and the `sh.pustka.tongs` plugin, both pinned to the `0.1.0-alpha.3` release, from its `releases` repository. So does the template's CI workflow, so it needs no secrets. Builds of `main` between releases are published as `0.1.0-SNAPSHOT`, to `snapshots`. A copy of the template outside this repo built, ran its mod through Quench, and hot-reloaded a change to it into the running client. Built against 0.1.0-alpha.2 from maven.pustka.sh alone, its Mixin logged its line at the title screen, its client welcomed the player who joined, and its block came last in the Building Blocks tab and drew with its texture, placed in the world and in the player's hand.
 
 Publishing to maven.pustka.sh takes a Reposilite token with write access. Give it as the Gradle properties `pustkaUsername` and `pustkaPassword`, or as a `<server>` with the id `pustka` in Maven's `~/.m2/settings.xml`:
 

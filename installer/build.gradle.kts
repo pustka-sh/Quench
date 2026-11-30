@@ -1,5 +1,7 @@
 plugins {
     java
+    // Releases put the installer on maven.pustka.sh, next to the loader jar it carries
+    `maven-publish`
 }
 
 // The installer puts this exact loader build into place, so it takes the loader's version
@@ -119,6 +121,19 @@ tasks.jar {
     // The installer is Apache-2.0 like the loader, and carries the notices of what it bundles
     from(rootDir.resolve("LICENSE")) { into("META-INF") }
 }
+
+publishing {
+    publications {
+        // The jar alone: players run it, and nothing builds against it
+        create<MavenPublication>("installer") {
+            artifactId = "quench-installer"
+            artifact(tasks.jar)
+        }
+    }
+}
+
+// Publishing to maven.pustka.sh; see the script for the credentials it takes
+apply(from = rootDir.resolve("gradle/pustka-repository.gradle.kts"))
 
 // Tests that start the game open its window, so they run only when asked: -Pinstaller.gameTests=true
 val gameTests = providers.gradleProperty("installer.gameTests").map { it.toBoolean() }.getOrElse(false)

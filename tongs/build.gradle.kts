@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "sh.pustka.tongs"
-version = "0.1.0-SNAPSHOT"
+version = "0.1.0-alpha.3"
 
 repositories {
     mavenCentral()

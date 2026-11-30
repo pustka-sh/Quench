@@ -2,7 +2,7 @@
 
 Quench doesn't load Fabric mods, but a Fabric mod for Minecraft 26.x often ports in an afternoon. Both loaders use the same Mixin (Fabric's fork), and on 26.x neither needs remapping, since Minecraft ships unobfuscated. What decides how much work a port is: **how much of Fabric API the mod uses.** Quench's own API covers part of what Fabric API does: events, blocks and items as data, HUD and tooltip hooks, key bindings, and messages between the server and its clients. For the rest, a port uses vanilla's classes or a Mixin.
 
-This guide covers Quench 0.1.0-alpha.2 on Minecraft 26.3.
+This guide covers Quench 0.1.0-alpha.3 on Minecraft 26.3.
 
 ## Will it port?
 
@@ -32,7 +32,7 @@ Copy [`template/`](../template) and move your sources into it. It builds with To
 
 ```kotlin
 plugins {
-    id("sh.pustka.tongs") version "0.1.0-alpha.2"
+    id("sh.pustka.tongs") version "0.1.0-alpha.3"
 }
 
 repositories {
@@ -44,7 +44,7 @@ tongs {
 }
 
 dependencies {
-    quench("sh.pustka.quench:quench:0.1.0-alpha.2")
+    quench("sh.pustka.quench:quench:0.1.0-alpha.3")
 }
 ```
 

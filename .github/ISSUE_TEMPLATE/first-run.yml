@@ -38,7 +38,7 @@ body:
     id: versions
     attributes:
       label: Quench and Tongs version
-      placeholder: 0.1.0-alpha.2
+      placeholder: 0.1.0-alpha.3
     validations:
       required: true
   - type: input

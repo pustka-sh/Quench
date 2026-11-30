@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "sh.pustka.quench"
-version = "0.1.0-SNAPSHOT"
+version = "0.1.0-alpha.3"
 
 base.archivesName = "quench"
 
